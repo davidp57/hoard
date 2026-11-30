@@ -1,6 +1,6 @@
 # BL-155 — Lire aussi dans VideoFrameVR, et respecter le protocole DeoVR
 
-Status: 🧑 waiting-human — livré en 2.9.12, reste l'essai sur le Frame avec VideoFrameVR (David)
+Status: 🧑 waiting-human — livré en 2.9.12, essai VideoFrameVR concluant le 2026-11-30 ; reste l'essai FramePlayerX (David)
 Lot: [FEAT-FPX-HANDOFF](../PRD.md)
 
 ## Quoi
@@ -32,5 +32,7 @@ Décision de David : un réglage « lecteur ».
 - [x] Mode `deovr` : trame vide après l'ouverture → `closed` avec sauvegarde ; avant l'ouverture → ignorée.
 - [x] Mode `fpx` : comportement d'avant, réglage par défaut.
 - [x] Lancement de VideoFrameVR par son identifiant Steam, ou message s'il manque.
-- [ ] Essai sur le Frame avec VideoFrameVR : ouverture, suivi au-delà de 3 s, retour à la liste à la fermeture (David).
+- [x] Essai sur le Frame avec VideoFrameVR : ouverture, suivi au-delà de 3 s, retour à la liste à la fermeture (David).
+  Concluant le 2026-11-30 avec VideoFrameVR 0.8.0 : ouverture, fermeture vue (`ended (closed)` dans le journal), reprise à la bonne position.
+  La télécommande se trouve dans VideoFrameVR › Paramètres › Général, colonne de gauche, groupe « Télécommande » › « Laisser d'autres apps contrôler la lecture » (désactivée par défaut).
 - [ ] Essai sur le Frame avec FramePlayerX : rien n'a changé, heartbeat compris (David).
