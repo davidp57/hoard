@@ -15,4 +15,5 @@ Un choix de profil manette (Paramètres → Manette, et ligne du menu contextuel
 - [x] Main droite, lecteur : A, B, Y, stick ↔ vitesse et ↕ volume sur l'axe dominant, R1 + stick sauts, R3 Fit / Fill.
 - [x] Main droite, R2 : cadrage (déplacer, zoom sous R1, R3 remet à 1×) et VR (regarder, zoom sous R1, R3 recentre, R1 + R3 remet le zoom).
 - [x] Carte des boutons propre au profil ; choix enregistré sur l'appareil.
+- [x] Rôles de R1 et R2 inversés dans ce profil (David, 2026-12-02 : la gâchette se tient mieux à une main) : R2 = sauts, supprimer, déplacer ; R1 = cadrage et VR ; R1 + R2 = zoom ; R1 + R2 + R3 remet le zoom VR. Vérifié dans l'aperçu, manette simulée, profil Standard inchangé.
 - [ ] **Essai sur le Steam Frame avec la seule manette droite** (David).

@@ -687,14 +687,16 @@ screen is drawn before the settings are loaded.
 Two profiles, picked in *Settings → Gamepad* or from the context menu, stored device-local in `localStorage['gamepad_profile']`: a Frame used one-handed must not change the Deck's pad.
 
 - **`standard`** — `GP_DEFAULT_MAPPING`, `GP_BROWSER_MAPPING` and the stick roles in `_gpPoll`, unchanged. The user's `gamepad_mapping` overrides apply here only.
-- **`frame_right`** — the Steam Frame's right controller alone: A, B, X, Y, R1, R2, right stick, R3. Buttons come from `GP_RIGHT_MAPPING` (`browser`, `player`, and `r1` for both contexts), resolved in `_gpDispatch` after the R2 view layers and before the user overrides.
+- **`frame_right`** — the Steam Frame's right controller alone: A, B, X, Y, R1, R2, right stick, R3. Buttons come from `GP_RIGHT_MAPPING` (`browser`, `player`, and `shift` for both contexts), resolved in `_gpDispatch` after the view layers and before the user overrides.
+
+The two modifiers are named by role, once per frame in `_gpPoll`, and passed down to `_gpStickPadStep` and `_gpDispatch`: `shift` (jumps, delete, move; the standard profile's R1 layers) and `view` (the VR and flat-framing layers). The standard profile maps them to R1 (5) and R2 (7); `frame_right` swaps them — the trigger is the easier one to hold one-handed (David, 2026-12-02). The HUD keeps the physical button names.
 
 In `frame_right` the right stick has three roles, decided per frame in `_gpPoll`:
 
 | Context | Stick |
 |---|---|
-| List, or any window open (`_gpPadOwner()`, the same routing `_gpDispatch` uses: pad help, menu, modal, settings — including over the image viewer), or R1 held in the player | D-pad: `_gpStickPadStep()` dispatches 12..15 on the dominant axis past half-tilt, with the real D-pad's repeat timing (no repeat for player jumps); its state is kept per pad index, since an idle second pad must not reset the active one |
-| Player, R2 held | the view: pan / look around, zoom (↕) with R1 too |
+| List, or any window open (`_gpPadOwner()`, the same routing `_gpDispatch` uses: pad help, menu, modal, settings — including over the image viewer), or the shift (R2) held in the player | D-pad: `_gpStickPadStep()` dispatches 12..15 on the dominant axis past half-tilt, with the real D-pad's repeat timing (no repeat for player jumps); its state is kept per pad index, since an idle second pad must not reset the active one |
+| Player, the view (R1) held | pan / look around, zoom (↕) with the shift (R2) too |
 | Player otherwise | ↔ speed while held (`_gpApplySpeedStick`), ↕ volume — dominant axis only, so a push for speed does not drift the volume |
 
 Windows need no code of their own: they already answer the D-pad buttons, and the stick sends those. The pad help (`openGpOverlay`) renders a separate map for this profile.

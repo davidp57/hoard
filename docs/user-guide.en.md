@@ -449,7 +449,7 @@ Hoard has two profiles, to pick according to what you have at hand:
 
 Pick the profile in **Settings → 🎮 Controller → Profile**, or with the controller through the **🎮 Profil manette** line of the context menu. It is specific to each device: switching the Frame to right hand only changes nothing on the Steam Deck.
 
-In the **right hand only** profile:
+In the **right hand only** profile, the **R2** trigger is the shift (jumps, move, delete) and **R1** the framing and VR layer: one-handed, the trigger is easier to hold than the bumper. This is the reverse of the standard profile.
 
 | | File list | Player |
 |---|---|---|
@@ -459,12 +459,12 @@ In the **right hand only** profile:
 | **B** | Up one level | Close player |
 | **Y** | Context menu | Fullscreen |
 | **R3** (stick click) | — | Fit / Fill |
-| **R1 + stick** | — | ← back 30 s, → forward 30 s, ↑ forward 60 s, ↓ forward 15 s |
-| **R1 + X** | Move the selected entry | Move the file |
-| **R1 + B** | Delete the selected entry | Delete the file |
-| **R2 held + stick** | — | Pan the zoomed picture; in VR mode, look around |
+| **R2 + stick** | — | ← back 30 s, → forward 30 s, ↑ forward 60 s, ↓ forward 15 s |
+| **R2 + X** | Move the selected entry | Move the file |
+| **R2 + B** | Delete the selected entry | Delete the file |
+| **R1 held + stick** | — | Pan the zoomed picture; in VR mode, look around |
 | **R1 + R2 + stick ↕** | — | Zoom in / out |
-| **R2 + R3** | — | Back to 1×; in VR mode, recentre the view |
+| **R1 + R3** | — | Back to 1×; in VR mode, recentre the view |
 | **R1 + R2 + R3** | — | In VR mode, reset the zoom |
 
 In every window (menu, move, delete, tags, settings, button map…), the **stick** stands in for the D-pad: it chooses, **A** confirms, **B** cancels or closes. Held, it scrolls as a held D-pad does.

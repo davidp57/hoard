@@ -9804,8 +9804,8 @@ const GP_BROWSER_MAPPING = {
 
 // BL-128: the VR layer's buttons. Its continuous half — zoom on the left stick,
 // convergence on the left stick left/right — is read in _gpPoll, because a setting
-// judged by eye has to move while you watch it. Held R2 also swallows every
-// other button, so nothing from the player layers fires behind the view controls.
+// judged by eye has to move while you watch it. The held view layer (R2; R1 in
+// the right-hand profile) also swallows every other button, so nothing from the player layers fires behind the view controls.
 const GP_VR_MAPPING = {
   10: 'vr_reset_zoom',    // L3 — click the stick that zooms
   11: 'vr_recenter_view', // R3 — click the stick that looks around
@@ -9852,13 +9852,16 @@ function cycleGpProfile() {
 
 // The right-hand profile's buttons. Its sticks are read in _gpPoll: ↕ is the
 // volume in the player and a D-pad everywhere else (list, menus, dialogs,
-// settings), ↔ the speed while held; under R1 the stick is a D-pad in the player
-// too, which gives back the standard profile's jumps.
+// settings), ↔ the speed while held; under the shift the stick is a D-pad in the
+// player too, which gives back the standard profile's jumps. The shift is R2 (the
+// trigger) here and the view layer R1 — the reverse of the standard profile,
+// because one-handed the trigger is the easier one to hold (David, 2026-12-02).
 const GP_RIGHT_MAPPING = {
   browser: { 0: 'nav_enter', 1: 'nav_back', 3: 'open_menu', 12: 'nav_up', 13: 'nav_down' },
   player: { 0: 'play_pause', 1: 'close_player', 3: 'fullscreen', 11: 'aspect_ratio' },
-  // Both contexts: delete and move act on the open file or on the list cursor.
-  r1: {
+  // Under the shift (R2), both contexts: delete and move act on the open file or
+  // on the list cursor.
+  shift: {
     1: 'delete_current', 2: 'move_current',
     12: 'seek_fwd_long', 13: 'seek_fwd_nudge', 14: 'seek_back_medium', 15: 'seek_fwd_medium',
   },
@@ -10205,7 +10208,7 @@ function _gpPoll() {
   // release what the active one had just set, every frame. No pad at all reads as
   // a released stick, so a controller that drops out cannot leave the speed stuck.
   let speedX = 0;
-  let zoomHeld = false;   // R2 on a flat video, on any pad: shows the framing panel
+  let zoomHeld = false;   // the view layer on a flat video, on any pad: shows the framing panel
   for (const gp of gamepads) {
     if (!gp) continue;
     const idx = gp.index;
@@ -10217,16 +10220,21 @@ function _gpPoll() {
     const prev = _gpPrevButtons[idx];
     const cur = gp.buttons.map(b => b.pressed);
 
-    // Detect modifier buttons (L1=4, R1=5, and R2=7 for the view layer, BL-128/BL-140)
+    // Detect modifier buttons: L1=4, the shift and the view layer (BL-128/BL-140).
+    // The standard profile has the shift on R1 (5) and the view on R2 (7). The
+    // right-hand profile swaps them: one-handed, the trigger is easier to hold
+    // than the bumper, and the shift is the one held longest (David, 2026-12-02).
+    const oneHand = gpOneHand();
     const l1 = cur[4];
-    const r1 = cur[5];
-    const r2 = cur[7];
+    const shift = oneHand ? cur[7] : cur[5];
+    const view = oneHand ? cur[5] : cur[7];
     // Update HUD
     const hud = document.getElementById('gp-hud');
     if (hud) {
       // R2 belongs here too since BL-128 made it a layer: without it, a trigger
-      // that is not being read looks exactly like one that is.
-      const mods = [l1 && 'L1', r1 && 'R1', r2 && 'R2'].filter(Boolean);
+      // that is not being read looks exactly like one that is. Physical names,
+      // whatever role the profile gives them.
+      const mods = [l1 && 'L1', cur[5] && 'R1', cur[7] && 'R2'].filter(Boolean);
       const label = mods.length ? mods.join('+') : null;
       hud.textContent = label ? `🎮 ${label}` : '';
       hud.classList.toggle('visible', !!(label));
@@ -10239,7 +10247,7 @@ function _gpPoll() {
       if (i === 4 || i === 5 || i === 7) { prev[i] = cur[i]; continue; }
       if (cur[i] && !prev[i]) {
         // Button just pressed — dispatch action
-        _gpDispatch(i, l1, r1, gp, r2);
+        _gpDispatch(i, l1, shift, gp, view);
       }
       prev[i] = cur[i];
     }
@@ -10247,7 +10255,7 @@ function _gpPoll() {
 
     // D-pad hold-to-repeat for list navigation (browser mode, no modifier)
     // Per pad, like the stick-as-D-pad below: an idle second pad must not reset it.
-    if (!currentFile && !l1 && !r1) {
+    if (!currentFile && !l1 && !shift) {
       const now = performance.now();
       const heldBtn = [12, 13, 14, 15].find(i => cur[i]);
       const rep = _gpNavRepeat[idx];
@@ -10260,7 +10268,7 @@ function _gpPoll() {
           now - rep.last  >= _GP_NAV_REPEAT_MS
         ) {
           rep.last = now;
-          _gpDispatch(heldBtn, false, false, gp, r2);
+          _gpDispatch(heldBtn, false, false, gp, view);
         }
       } else {
         delete _gpNavRepeat[idx];
@@ -10271,19 +10279,20 @@ function _gpPoll() {
 
     // PAD-PROFILES: in the right-hand profile the stick stands in for the D-pad
     // wherever the D-pad chooses something — the list, and any window (menu,
-    // dialogs, settings, pad help) — and in the player under R1, for the jumps.
-    // The image viewer keeps its own stick handling below, except under a window.
+    // dialogs, settings, pad help) — and in the player under the shift (R2 in this
+    // profile), for the jumps. The image viewer keeps its own stick handling below,
+    // except under a window.
     let stickIsPad = false;
-    if (gpOneHand()) {
+    if (oneHand) {
       const px = _gpDeadzone(gp.axes[2] ?? 0);
       const py = _gpDeadzone(gp.axes[3] ?? 0);
       // Only looked up while the stick is off centre: it reads the styles of
       // every modal, which is not worth doing on every frame of a playback.
       const win = !!currentFile && (px !== 0 || py !== 0) && _gpPadOwner() !== null;
-      stickIsPad = win || (currentViewerMode !== 'image' && (!currentFile || (r1 && !r2)));
+      stickIsPad = win || (currentViewerMode !== 'image' && (!currentFile || (shift && !view)));
       if (stickIsPad) {
         // Held repeat to scroll a list; a jump in the player fires once per push.
-        _gpStickPadStep(gp, px, py, !!currentFile && !win && r1, !currentFile || win);
+        _gpStickPadStep(gp, px, py, !!currentFile && !win && shift, !currentFile || win);
       } else {
         delete _gpStickPads[gp.index];
       }
@@ -10317,19 +10326,20 @@ function _gpPoll() {
       // with or without R2, which cost the volume for the whole of a VR playback:
       // the right stick was taken by the view, so the volume had nowhere to go.
       // Under R2 the view owns the stick, outside it the volume gets it back.
-      if (r2 && gpOneHand()) {
-        // Right-hand profile: one stick for both — it looks around, or zooms
-        // (↕) when R1 is held too. No convergence on the stick: that is the
-        // left hand's in the standard profile, and the menu still steps it.
+      if (view && oneHand) {
+        // Right-hand profile, view on R1: one stick for both — it looks around,
+        // or zooms (↕) when the shift (R2) is held too. No convergence on the
+        // stick: that is the left hand's in the standard profile, and the menu
+        // still steps it.
         const vrx = _gpDeadzone(gp.axes[2] ?? 0);
         const vry = _gpDeadzone(gp.axes[3] ?? 0);
-        if (r1) {
+        if (shift) {
           if (vry) vrZoom(vry * VR_ZOOM_RATE * dt);
         } else if (vrx || vry) {
           const sp = vrLookSpeed();
           vrLook(vrx * sp * dt, -vry * sp * dt);
         }
-      } else if (r2) {
+      } else if (view) {
         const vrx = _gpDeadzone(gp.axes[2] ?? 0);
         const vry = _gpDeadzone(gp.axes[3] ?? 0);
         const sp = vrLookSpeed();
@@ -10352,15 +10362,16 @@ function _gpPoll() {
     // BL-140: the same layer on a flat video — the zoom where VR has it, the
     // right stick moving the picture where VR turns the view. Fixed sticks, like
     // VR's: under R2 the swap has nothing left to trade.
-    if (r2 && videoZoomAvailable()) {
+    if (view && videoZoomAvailable()) {
       const now = performance.now();
       const dt = videoZoom.lastPollTs ? Math.min(0.1, (now - videoZoom.lastPollTs) / 1000) : 0;
       videoZoom.lastPollTs = now;
       const rx = _gpDeadzone(gp.axes[2] ?? 0);
       const ryz = _gpDeadzone(gp.axes[3] ?? 0);
-      if (gpOneHand()) {
-        // Right-hand profile: the stick pans, or zooms (↕) with R1 held too.
-        if (r1) videoZoomStep(ryz, 0, 0, dt);
+      if (oneHand) {
+        // Right-hand profile, view on R1: the stick pans, or zooms (↕) with the
+        // shift (R2) held too.
+        if (shift) videoZoomStep(ryz, 0, 0, dt);
         else videoZoomStep(0, rx, ryz, dt);
       } else {
         videoZoomStep(_gpDeadzone(gp.axes[1] ?? 0), rx, ryz, dt);
@@ -10379,12 +10390,11 @@ function _gpPoll() {
     //
     // PAD-PROFILES: the right-hand profile has one stick, so it carries the
     // volume (↕) and the speed (↔) and there is no fine seek — the jumps under
-    // R1 replace it. The swap means nothing with a single stick and is ignored.
-    const oneHand = gpOneHand();
+    // the shift replace it. The swap means nothing with a single stick and is ignored.
     const speedAxisIdx = oneHand || _swap ? 2 : 0;  // LX unless swapped
     const volAxisIdx   = oneHand || _swap ? 3 : 1;  // LY unless swapped
     const seekAxisIdx  = _swap ? 0 : 2;             // RX unless swapped
-    const viewHeld = r2 && (vrIsActive() || videoZoomAvailable());
+    const viewHeld = view && (vrIsActive() || videoZoomAvailable());
     const sticksFree = !viewHeld && !stickIsPad;
 
     // Speed stick X — held, not stepped: back to the previous speed on release.
@@ -10697,7 +10707,7 @@ function _gpPadOwner() {
 // PAD-PROFILES: the stick read as a D-pad. The dominant axis past half-tilt picks
 // one direction, dispatched as the matching D-pad button (12..15) on the push and
 // then, when `repeat`, at the real D-pad's hold-to-repeat pace.
-function _gpStickPadStep(gp, x, y, r1, repeat) {
+function _gpStickPadStep(gp, x, y, shift, repeat) {
   const ax = Math.abs(x), ay = Math.abs(y);
   const btn = Math.max(ax, ay) <= _GP_STICK_PAD_THRESHOLD ? -1
     : ay >= ax ? (y < 0 ? 12 : 13) : (x < 0 ? 14 : 15);
@@ -10706,22 +10716,24 @@ function _gpStickPadStep(gp, x, y, r1, repeat) {
   const st = _gpStickPads[gp.index];
   if (!st || st.btn !== btn) {
     _gpStickPads[gp.index] = { btn, start: now, last: now };
-    _gpDispatch(btn, false, r1, gp, false);
+    _gpDispatch(btn, false, shift, gp, false);
   } else if (repeat
       && now - st.start >= _GP_NAV_INITIAL_MS
       && now - st.last >= _GP_NAV_REPEAT_MS) {
     st.last = now;
-    _gpDispatch(btn, false, r1, gp, false);
+    _gpDispatch(btn, false, shift, gp, false);
   }
 }
 
-function _gpDispatch(btnIdx, l1, r1, gp, r2 = false) {
+// `shift` and `view` are the two modifier roles, resolved per profile in _gpPoll:
+// R1 and R2 in the standard profile, R2 and R1 in the right-hand one.
+function _gpDispatch(btnIdx, l1, shift, gp, view = false) {
   // 0. Side-by-side, ahead of everything else. It is the one gesture that has to
   // answer from the PIN screen, where the pad is otherwise locked to the keypad —
   // and on the Deck with glasses the pad is the only way in, there is no
   // keyboard. L1+R1+Select: Select alone already opens the context menu, and the
   // two bumpers together are never a plain action anywhere.
-  if (btnIdx === 8 && l1 && r1) { toggleSbsGlobal(); _gpVibrate(gp, 80); return; }
+  if (btnIdx === 8 && l1 && shift) { toggleSbsGlobal(); _gpVibrate(gp, 80); return; }
 
   // 1. Gamepad overlay open → closing, plus D-pad scrolling: BL-126 turned the
   // drawing into a list that can outgrow the box on a narrow screen, and the pad
@@ -10761,20 +10773,22 @@ function _gpDispatch(btnIdx, l1, r1, gp, r2 = false) {
   const hasVideo = !!currentFile;
   const mapping = cfg.gamepad_mapping || {};
 
-  // BL-128: the VR layer under R2. Ahead of the user mapping and of the player
-  // layers, because while R2 is held the pad is driving the view and nothing
-  // else. It answers in the player only (VR here, flat framing just below,
-  // BL-140), so R2 costs nothing in the browser or the other viewers.
-  if (r2 && hasVideo && vrIsActive()) {
-    // Right-hand profile: R3 recentres as in the standard one; with R1 too (the
-    // profile's zoom layer) it resets the zoom, which L3 does elsewhere.
-    if (gpOneHand() && btnIdx === 11 && r1) { _gpAction('vr_reset_zoom', gp); return; }
+  // BL-128: the VR layer under the view modifier (R2; R1 in the right-hand
+  // profile). Ahead of the user mapping and of the player layers, because while
+  // it is held the pad is driving the view and nothing else. It answers in the
+  // player only (VR here, flat framing just below, BL-140), so it costs nothing
+  // in the browser or the other viewers.
+  if (view && hasVideo && vrIsActive()) {
+    // Right-hand profile (view on R1): R3 recentres as in the standard one; with
+    // the shift (R2) too — the profile's zoom layer — it resets the zoom, which L3
+    // does elsewhere.
+    if (gpOneHand() && btnIdx === 11 && shift) { _gpAction('vr_reset_zoom', gp); return; }
     const act = GP_VR_MAPPING[btnIdx];
     if (act) { _gpAction(act, gp); return; }
-    return;   // R2 held: swallow the rest rather than fire a player action
+    return;   // view held: swallow the rest rather than fire a player action
   }
   // BL-140: and on a flat video, the framing layer, which swallows the rest too.
-  if (r2 && videoZoomAvailable()) {
+  if (view && videoZoomAvailable()) {
     // Right-hand profile: no L3, so the click of the one stick resets the framing.
     const act = gpOneHand() && btnIdx === 11 ? 'video_zoom_reset' : GP_ZOOM_MAPPING[btnIdx];
     if (act) _gpAction(act, gp);
@@ -10785,7 +10799,7 @@ function _gpDispatch(btnIdx, l1, r1, gp, r2 = false) {
   // overrides stay with the standard profile — one of them landing on Y would
   // take the menu away from a profile that has no other way to it.
   if (gpOneHand()) {
-    const layer = r1 ? GP_RIGHT_MAPPING.r1
+    const layer = shift ? GP_RIGHT_MAPPING.shift
       : hasVideo ? GP_RIGHT_MAPPING.player : GP_RIGHT_MAPPING.browser;
     const act = layer[btnIdx];
     if (act) _gpAction(act, gp);
@@ -10798,7 +10812,7 @@ function _gpDispatch(btnIdx, l1, r1, gp, r2 = false) {
     return;
   }
 
-  if (l1 && r1) {
+  if (l1 && shift) {
     const act = GP_DEFAULT_MAPPING.lr[btnIdx];
     if (act && (hasVideo || GP_BROWSER_LR.has(act))) { _gpAction(act, gp); return; }
   }
@@ -10808,7 +10822,7 @@ function _gpDispatch(btnIdx, l1, r1, gp, r2 = false) {
       if (act) { _gpAction(act, gp); return; }
     }
   }
-  if (r1) {
+  if (shift) {
     if (hasVideo) {
       const act = GP_DEFAULT_MAPPING.r1[btnIdx];
       if (act) { _gpAction(act, gp); return; }
@@ -11082,18 +11096,18 @@ function openGpOverlay() {
         row('Stick ↕', 'Volume') +
         row('Stick ↔', `Vitesse tant que tenu : ← jusqu'à ${String(_GP_SPEED_MIN).replace('.', ',')}×, → jusqu'à ${_GP_SPEED_MAX}×`) +
         rows(R.player, btns)) +
-      group('Lecteur + R1', rows(R.r1, [12, 13, 14, 15])) +
-      group('R1 (liste et lecteur)', rows(R.r1, [1, 2])) +
-      group('Vidéo + R2 (cadrage)', [
+      group('Lecteur + R2', rows(R.shift, [12, 13, 14, 15])) +
+      group('R2 (liste et lecteur)', rows(R.shift, [1, 2])) +
+      group('Vidéo + R1 (cadrage)', [
         row('Stick', 'Déplacer l\'image zoomée'),
-        row('R1 + stick ↕', `Zoom, jusqu'à ${VIDEO_ZOOM_MAX}×`),
+        row('R2 + stick ↕', `Zoom, jusqu'à ${VIDEO_ZOOM_MAX}×`),
         row('R3', AL.video_zoom_reset),
       ].join('')) +
-      group('Mode VR + R2', [
+      group('Mode VR + R1', [
         row('Stick', 'Regarder autour'),
-        row('R1 + stick ↕', 'Zoom'),
+        row('R2 + stick ↕', 'Zoom'),
         row('R3', AL.vr_recenter_view),
-        row('R1 + R3', AL.vr_reset_zoom),
+        row('R2 + R3', AL.vr_reset_zoom),
       ].join('')) +
       group('Fenêtres (menu, dialogues, réglages)',
         row('Stick ↕', 'Choisir') + row('A', 'Valider') + row('B', 'Annuler / fermer'));
