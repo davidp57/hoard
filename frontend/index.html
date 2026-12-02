@@ -9804,8 +9804,8 @@ const GP_BROWSER_MAPPING = {
 
 // BL-128: the VR layer's buttons. Its continuous half — zoom on the left stick,
 // convergence on the left stick left/right — is read in _gpPoll, because a setting
-// judged by eye has to move while you watch it. Held R2 also swallows every
-// other button, so nothing from the player layers fires behind the view controls.
+// judged by eye has to move while you watch it. The held view layer (R2; R1 in
+// the right-hand profile) also swallows every other button, so nothing from the player layers fires behind the view controls.
 const GP_VR_MAPPING = {
   10: 'vr_reset_zoom',    // L3 — click the stick that zooms
   11: 'vr_recenter_view', // R3 — click the stick that looks around
@@ -10773,10 +10773,11 @@ function _gpDispatch(btnIdx, l1, shift, gp, view = false) {
   const hasVideo = !!currentFile;
   const mapping = cfg.gamepad_mapping || {};
 
-  // BL-128: the VR layer under R2. Ahead of the user mapping and of the player
-  // layers, because while R2 is held the pad is driving the view and nothing
-  // else. It answers in the player only (VR here, flat framing just below,
-  // BL-140), so R2 costs nothing in the browser or the other viewers.
+  // BL-128: the VR layer under the view modifier (R2; R1 in the right-hand
+  // profile). Ahead of the user mapping and of the player layers, because while
+  // it is held the pad is driving the view and nothing else. It answers in the
+  // player only (VR here, flat framing just below, BL-140), so it costs nothing
+  // in the browser or the other viewers.
   if (view && hasVideo && vrIsActive()) {
     // Right-hand profile (view on R1): R3 recentres as in the standard one; with
     // the shift (R2) too — the profile's zoom layer — it resets the zoom, which L3
@@ -10784,7 +10785,7 @@ function _gpDispatch(btnIdx, l1, shift, gp, view = false) {
     if (gpOneHand() && btnIdx === 11 && shift) { _gpAction('vr_reset_zoom', gp); return; }
     const act = GP_VR_MAPPING[btnIdx];
     if (act) { _gpAction(act, gp); return; }
-    return;   // R2 held: swallow the rest rather than fire a player action
+    return;   // view held: swallow the rest rather than fire a player action
   }
   // BL-140: and on a flat video, the framing layer, which swallows the rest too.
   if (view && videoZoomAvailable()) {
