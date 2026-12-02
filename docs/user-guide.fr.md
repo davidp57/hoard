@@ -454,7 +454,7 @@ Hoard a deux profils, à choisir selon ce que tu as sous la main :
 
 Le profil se choisit dans **Paramètres → 🎮 Manette → Profil**, ou à la manette avec la ligne **🎮 Profil manette** du menu contextuel. Il est propre à chaque appareil : passer le Frame en main droite ne change rien sur le Steam Deck.
 
-Dans le profil **main droite seule** :
+Dans le profil **main droite seule**, la gâchette **R2** est la touche de combinaison (sauts, déplacer, supprimer) et **R1** le cadrage et la VR : à une main, la gâchette se tient plus facilement que la tranche. C'est l'inverse du profil Standard.
 
 | | Liste de fichiers | Lecteur |
 |---|---|---|
@@ -464,12 +464,12 @@ Dans le profil **main droite seule** :
 | **B** | Remonter d'un niveau | Fermer le lecteur |
 | **Y** | Menu contextuel | Plein écran |
 | **R3** (clic du stick) | — | Fit / Fill |
-| **R1 + stick** | — | ← reculer de 30 s, → avancer de 30 s, ↑ avancer de 60 s, ↓ avancer de 15 s |
-| **R1 + X** | Déplacer l'entrée sélectionnée | Déplacer le fichier |
-| **R1 + B** | Supprimer l'entrée sélectionnée | Supprimer le fichier |
-| **R2 maintenu + stick** | — | Déplacer l'image zoomée ; en mode VR, regarder autour |
+| **R2 + stick** | — | ← reculer de 30 s, → avancer de 30 s, ↑ avancer de 60 s, ↓ avancer de 15 s |
+| **R2 + X** | Déplacer l'entrée sélectionnée | Déplacer le fichier |
+| **R2 + B** | Supprimer l'entrée sélectionnée | Supprimer le fichier |
+| **R1 maintenu + stick** | — | Déplacer l'image zoomée ; en mode VR, regarder autour |
 | **R1 + R2 + stick ↕** | — | Zoomer / dézoomer |
-| **R2 + R3** | — | Revenir à 1× ; en mode VR, recentrer le regard |
+| **R1 + R3** | — | Revenir à 1× ; en mode VR, recentrer le regard |
 | **R1 + R2 + R3** | — | En mode VR, remettre le zoom |
 
 Dans toutes les fenêtres (menu, déplacer, supprimer, tags, paramètres, carte des boutons…), le **stick** remplace la croix : il choisit, **A** valide, **B** annule ou ferme. Tenu, il fait défiler comme la croix tenue.

@@ -6,6 +6,10 @@ Journal des changements visibles par l'utilisateur, sans jargon technique.
 
 ## [Non publié]
 
+### Modifié
+
+- **Manette, profil « main droite seule » : la gâchette sert de touche de combinaison.** À une main, la gâchette R2 se tient plus facilement que R1. Dans ce profil, maintiens donc **R2** pour les sauts au stick, supprimer (B) et déplacer (X), et **R1** pour déplacer l'image zoomée ou regarder autour en VR. R1 + R2 + stick zoome toujours. Le profil Standard ne change pas.
+
 ### Ajouté
 
 - **Lire dans VideoFrameVR, pas seulement dans FramePlayerX.** Dans Paramètres › « 🥽 Lecteur du casque », choisis le lecteur que tu utilises sur le Steam Frame : FramePlayerX ou VideoFrameVR. Les vidéos ouvertes dans Hoard partent dans ce lecteur, et Hoard revient à la liste quand tu fermes la vidéo, comme avec FramePlayerX. Chaque lecteur a son identifiant Steam, pour que Hoard puisse le lancer ; le guide explique où le trouver. Hoard garde aussi la connexion active, ce que VideoFrameVR exige pour ne pas la couper au bout de 3 secondes.

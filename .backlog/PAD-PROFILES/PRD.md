@@ -25,6 +25,7 @@ Des **profils**, à choisir selon ce qu'on a sous la main :
 6. **R1 + X déplacer, R1 + B supprimer**, dans la liste comme dans le lecteur.
 7. **R3 = Fit / Fill** dans le lecteur ; **R2 + R3 = revenir à 1×** (recentrer en VR, et R1 + R2 + R3 remet le zoom VR) ; **R1 + R2 + stick ↕ = zoom**.
 8. **Le stick remplace la croix dans toutes les fenêtres** (menu, déplacer, supprimer, réglages, aide…) : choisir, A valide, B annule.
+9. **R1 et R2 échangent leurs rôles** (David, 2026-12-02) : à une main, la gâchette se tient mieux que la tranche. Dans ce profil, **R2** fait ce que les points 2 et 6 donnent à R1 (sauts, X déplacer, B supprimer) et **R1** ce que le point 7 donne à R2 (cadrage, VR, **R1 + R3 = revenir à 1×**) ; zoom inchangé sous R1 + R2. Le profil Standard ne bouge pas.
 
 ## Tickets
 
