@@ -10210,11 +10210,16 @@ let _gpChosenIdx = null;         // index of the pad the loop reads, null before
 let _gpAxisRef = {};             // index -> axis values as of their last counted move
 window.hoardPadChosen = null;    // { index, id, mapping }: for diagnosis
 
-// Activity on one pad since the last frame: a button held, or an axis that moved
-// more than _GP_AXIS_ACTIVITY from where it last counted. Updates the reference.
-// The first reading only records: an axis found off centre has not moved.
+// Activity on one pad since the last frame: a button that went down, or an axis
+// that moved more than _GP_AXIS_ACTIVITY from where it last counted. Updates the
+// axis reference. A button held does not count, only its press: a HOTAS reports
+// some toggle switches as buttons held for good, and such a device would take the
+// loop from a pad of the same rank and keep it. The first reading only records:
+// a button found down or an axis found off centre has not moved. Must run before
+// the loop body, which overwrites _gpPrevButtons with this frame's states.
 function _gpPadActive(gp) {
-  let active = gp.buttons.some(b => b.pressed);
+  const prev = _gpPrevButtons[gp.index];
+  let active = !!prev && gp.buttons.some((b, i) => b.pressed && !prev[i]);
   const ref = _gpAxisRef[gp.index];
   if (!ref || ref.length !== gp.axes.length) {
     _gpAxisRef[gp.index] = [...gp.axes];

@@ -687,7 +687,7 @@ screen is drawn before the settings are loaded.
 `getGamepads()` lists every gaming device: joysticks, wheels and pedals too. `_gpPoll` reads **one** of them per frame, picked by `_gpPickPad()` with PadView's rule (PV-39):
 
 1. a pad with `mapping === 'standard'` before the others;
-2. among the best ranked, the most recently used — a button held, or an axis that moved more than 0.25 from where it last counted (`_gpAxisRef`); a throttle resting at full does not move, so it never counts;
+2. among the best ranked, the most recently used — a button that went down, or an axis that moved more than 0.25 from where it last counted (`_gpAxisRef`). A button held does not count, nor does an axis at rest: a HOTAS can report a toggle switch as a button held for good, and a throttle can rest at full;
 3. otherwise the first listed.
 
 The choice is sticky: another pad takes over only when it is active and the chosen one is idle or worse ranked. With no standard pad listed (the Steam Frame's Chromium may report `''`), the non-standard pads are the best ranked, so a lone Frame pad, or two of them, still work. On a change, `_gpSwitchPad()` clears both pads' nav repeat, nav accumulator and stick-as-D-pad state; the held speed falls back because only the chosen pad feeds it; `_gpPrevButtons` is refreshed for every pad every frame, so a button already held on the new pad is not a press. The choice is exposed as `window.hoardPadChosen` (`{index, id, mapping}`) and shown as *Manette lue* in the *Settings → Gamepad* diagnostic. Connection toasts and the loop restart in `_gpScanConnected()` stay per pad.
