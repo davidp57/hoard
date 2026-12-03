@@ -682,6 +682,16 @@ mirror already duplicates those windows.
 with the glasses wants it and the iPad must not inherit it, and because the PIN
 screen is drawn before the settings are loaded.
 
+### Which pad is read (PV-39)
+
+`getGamepads()` lists every gaming device: joysticks, wheels and pedals too. `_gpPoll` reads **one** of them per frame, picked by `_gpPickPad()` with PadView's rule (PV-39):
+
+1. a pad with `mapping === 'standard'` before the others;
+2. among the best ranked, the most recently used — a button held, or an axis that moved more than 0.25 from where it last counted (`_gpAxisRef`); a throttle resting at full does not move, so it never counts;
+3. otherwise the first listed.
+
+The choice is sticky: another pad takes over only when it is active and the chosen one is idle or worse ranked. With no standard pad listed (the Steam Frame's Chromium may report `''`), the non-standard pads are the best ranked, so a lone Frame pad, or two of them, still work. On a change, `_gpSwitchPad()` clears both pads' nav repeat, nav accumulator and stick-as-D-pad state; the held speed falls back because only the chosen pad feeds it; `_gpPrevButtons` is refreshed for every pad every frame, so a button already held on the new pad is not a press. The choice is exposed as `window.hoardPadChosen` (`{index, id, mapping}`) and shown as *Manette lue* in the *Settings → Gamepad* diagnostic. Connection toasts and the loop restart in `_gpScanConnected()` stay per pad.
+
 ### Gamepad profiles (PAD-PROFILES, BL-141)
 
 Two profiles, picked in *Settings → Gamepad* or from the context menu, stored device-local in `localStorage['gamepad_profile']`: a Frame used one-handed must not change the Deck's pad.
@@ -695,7 +705,7 @@ In `frame_right` the right stick has three roles, decided per frame in `_gpPoll`
 
 | Context | Stick |
 |---|---|
-| List, or any window open (`_gpPadOwner()`, the same routing `_gpDispatch` uses: pad help, menu, modal, settings — including over the image viewer), or the shift (R2) held in the player | D-pad: `_gpStickPadStep()` dispatches 12..15 on the dominant axis past half-tilt, with the real D-pad's repeat timing (no repeat for player jumps); its state is kept per pad index, since an idle second pad must not reset the active one |
+| List, or any window open (`_gpPadOwner()`, the same routing `_gpDispatch` uses: pad help, menu, modal, settings — including over the image viewer), or the shift (R2) held in the player | D-pad: `_gpStickPadStep()` dispatches 12..15 on the dominant axis past half-tilt, with the real D-pad's repeat timing (no repeat for player jumps); its state is kept per pad index and cleared when the loop changes pad (`_gpSwitchPad`) |
 | Player, the view (R1) held | pan / look around, zoom (↕) with the shift (R2) too |
 | Player otherwise | ↔ speed while held (`_gpApplySpeedStick`), ↕ volume — dominant axis only, so a push for speed does not drift the volume |
 

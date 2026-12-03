@@ -9868,9 +9868,9 @@ const GP_RIGHT_MAPPING = {
 };
 
 // The stick-as-D-pad state, per pad index: the virtual button held (12..15, -1
-// when centred), with the same hold-to-repeat timing as the real D-pad. Per pad,
-// because the loop visits every listed pad each frame and an idle one (SteamOS
-// often lists two) would otherwise reset the held direction of the active one.
+// when centred), with the same hold-to-repeat timing as the real D-pad. Keyed by
+// pad index; since PV-39 the loop reads one pad, and _gpSwitchPad clears the
+// entries of both pads when it changes.
 let _gpStickPads = {};
 const _GP_STICK_PAD_THRESHOLD = 0.5;
 
@@ -9882,10 +9882,9 @@ const GP_BROWSER_LR = new Set(['delete_current', 'move_current']);
 let _gpPollId = null;
 let _gpConnected = {};          // index -> true
 let _gpPrevButtons = {};        // index -> bool[]
-// Both per pad index: the poll loop visits every listed pad each frame, and with
-// one global an idle second pad (SteamOS often lists two) reset what the active
-// one was building — the left stick never reached a step, a held D-pad never
-// repeated.
+// Both per pad index. They were made so when the loop read every listed pad (an
+// idle second pad, SteamOS often lists two, reset what the active one built);
+// since PV-39 it reads one, and _gpSwitchPad clears both pads' entries on a change.
 let _gpNavAccum = {};           // index -> accumulator for left-stick Y cursor navigation
 let _gpNavRepeat = {};          // index -> { btn, start, last }, D-pad hold-to-repeat state
 const _GP_NAV_INITIAL_MS = 400; // delay before auto-repeat kicks in
@@ -10196,6 +10195,71 @@ function _gpActivateCursor() {
   }
 }
 
+// ── Which pad the loop reads (PV-39) ──────────────────────────────────────────
+// getGamepads() lists every gaming device, joysticks, wheels and pedals included,
+// and the loop used to read them all: a throttle parked at full read as a stick
+// pushed all the way, and would scroll the list, seek or change the speed by
+// itself. Now one pad is read at a time, by PadView's rule (PV-39): a pad with the
+// "standard" mapping before the others; among the best ones, the most recently
+// used; otherwise the first listed. Sticky: another pad takes over only when it
+// shows activity and the chosen one is idle or worse ranked. A pad with no
+// standard pad beside it (the Steam Frame's Chromium may report its pad with the
+// '' mapping) is still read: it is then among the best ones.
+const _GP_AXIS_ACTIVITY = 0.25;  // an axis must MOVE this far: a throttle can rest at full
+let _gpChosenIdx = null;         // index of the pad the loop reads, null before any
+let _gpAxisRef = {};             // index -> axis values as of their last counted move
+window.hoardPadChosen = null;    // { index, id, mapping }: for diagnosis
+
+// Activity on one pad since the last frame: a button held, or an axis that moved
+// more than _GP_AXIS_ACTIVITY from where it last counted. Updates the reference.
+// The first reading only records: an axis found off centre has not moved.
+function _gpPadActive(gp) {
+  let active = gp.buttons.some(b => b.pressed);
+  const ref = _gpAxisRef[gp.index];
+  if (!ref || ref.length !== gp.axes.length) {
+    _gpAxisRef[gp.index] = [...gp.axes];
+    return active;
+  }
+  for (let i = 0; i < gp.axes.length; i++) {
+    if (Math.abs(gp.axes[i] - ref[i]) > _GP_AXIS_ACTIVITY) {
+      ref[i] = gp.axes[i];
+      active = true;
+    }
+  }
+  return active;
+}
+
+function _gpPickPad(gamepads) {
+  const pads = [...gamepads].filter(Boolean);
+  // Every pad's activity is read each frame, so its reference stays current.
+  const active = new Map(pads.map(gp => [gp.index, _gpPadActive(gp)]));
+  const rank = gp => (gp.mapping === 'standard' ? 1 : 0);
+  const best = pads.length ? Math.max(...pads.map(rank)) : 0;
+  const candidates = pads.filter(gp => rank(gp) === best);
+  const current = candidates.find(gp => gp.index === _gpChosenIdx);
+  let chosen;
+  if (current && active.get(current.index)) chosen = current;
+  else chosen = candidates.find(gp => active.get(gp.index)) || current || candidates[0] || null;
+  const idx = chosen ? chosen.index : null;
+  if (idx !== _gpChosenIdx) _gpSwitchPad(_gpChosenIdx, idx);
+  window.hoardPadChosen = chosen ? { index: chosen.index, id: chosen.id, mapping: chosen.mapping } : null;
+  return chosen;
+}
+
+// The loop reads a new pad: drop what either pad was holding, so nothing carries
+// over. The button edges need no reset: _gpPrevButtons is refreshed for every pad
+// on every frame, so a button already down on the new pad is not a new press.
+// The held speed falls back by itself, read from the chosen pad only.
+function _gpSwitchPad(from, to) {
+  for (const i of [from, to]) {
+    if (i === null) continue;
+    delete _gpNavRepeat[i];
+    delete _gpNavAccum[i];
+    delete _gpStickPads[i];
+  }
+  _gpChosenIdx = to;
+}
+
 // ── Gamepad poll loop ─────────────────────────────────────────────────────────
 let _gpLastPollTs = 0;
 function _gpPoll() {
@@ -10203,14 +10267,19 @@ function _gpPoll() {
   if (!cfg.gamepad_enabled) { _gpStopPolling(); return; }
 
   const gamepads = navigator.getGamepads();
-  // The speed stick holds state (the speed to restore), so it is read across every
-  // pad and applied once after the loop: per pad, an idle second controller would
-  // release what the active one had just set, every frame. No pad at all reads as
-  // a released stick, so a controller that drops out cannot leave the speed stuck.
-  let speedX = 0;
-  let zoomHeld = false;   // the view layer on a flat video, on any pad: shows the framing panel
+  const chosen = _gpPickPad(gamepads);
+  // Button states of the pads not read this frame are still recorded, so that a
+  // button already held when the loop moves to its pad is not taken for a press.
   for (const gp of gamepads) {
-    if (!gp) continue;
+    if (gp && gp !== chosen) _gpPrevButtons[gp.index] = gp.buttons.map(b => b.pressed);
+  }
+  // The speed stick holds state (the speed to restore), so it is applied once after
+  // the body below. No pad at all reads as a released stick, so a controller that
+  // drops out, or a switch to another pad, cannot leave the speed stuck.
+  let speedX = 0;
+  let zoomHeld = false;   // the view layer on a flat video: shows the framing panel
+  // The body reads the chosen pad only (PV-39); a loop of one keeps its `continue`s.
+  for (const gp of chosen ? [chosen] : []) {
     const idx = gp.index;
 
     // First time seeing this gamepad
@@ -10254,7 +10323,7 @@ function _gpPoll() {
     _gpPrevButtons[idx] = prev;
 
     // D-pad hold-to-repeat for list navigation (browser mode, no modifier)
-    // Per pad, like the stick-as-D-pad below: an idle second pad must not reset it.
+    // Kept per pad index, like the stick-as-D-pad below; _gpSwitchPad clears it.
     if (!currentFile && !l1 && !shift) {
       const now = performance.now();
       const heldBtn = [12, 13, 14, 15].find(i => cur[i]);
@@ -10898,6 +10967,9 @@ setInterval(() => {
     lines.push(`  Boutons enfoncés : ${down.length ? down.join(', ') : 'aucun'}`);
     if (down.length) _gpDiagLast = down.join('+');
   }
+  // PV-39: the one pad the loop reads, out of those listed.
+  const ch = window.hoardPadChosen;
+  lines.push(`Manette lue : ${ch ? `#${ch.index} ${ch.id.slice(0, 40)} · mapping « ${ch.mapping} »` : 'aucune'}`);
   lines.push(`Dernier bouton : ${_gpDiagLast || 'aucun encore'}`);
   el.textContent = lines.join('\n');
 }, 250);
@@ -10959,6 +11031,7 @@ window.addEventListener('gamepadconnected', (e) => {
 window.addEventListener('gamepaddisconnected', (e) => {
   delete _gpConnected[e.gamepad.index];
   delete _gpPrevButtons[e.gamepad.index];
+  delete _gpAxisRef[e.gamepad.index];
   showToast('🎮 Manette déconnectée');
   // The loop keeps running: an idle frame costs one getGamepads() call, and every
   // stop path left a pad silent once (the Frame sends a disconnect per controller).
@@ -10969,6 +11042,8 @@ function gpRestartLoop() {
   _gpStopPolling();
   _gpConnected = {};
   _gpPrevButtons = {};
+  _gpAxisRef = {};
+  _gpSwitchPad(_gpChosenIdx, null);
   _gpScanConnected();
   _gpStartPolling();
   showToast('🎮 Lecture de la manette relancée');
