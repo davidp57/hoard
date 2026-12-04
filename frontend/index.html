@@ -10815,7 +10815,8 @@ function _gpDispatch(btnIdx, l1, shift, gp, view = false) {
   // two bumpers together are never a plain action anywhere.
   if (btnIdx === 8 && l1 && shift) { toggleSbsGlobal(); _gpVibrate(gp, 80); return; }
 
-  // 1. Gamepad overlay open → closing, plus D-pad scrolling: BL-126 turned the
+  // 1. Gamepad overlay open → closing, A switching the profile, and D-pad
+  // scrolling: BL-126 turned the
   // drawing into a list that can outgrow the box on a narrow screen, and the pad
   // had no way to reach what fell below the fold.
   const owner = _gpPadOwner();

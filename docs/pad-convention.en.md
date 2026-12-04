@@ -54,7 +54,7 @@ Its D-pad keeps the volume while watching (↑/↓ this model's level, ←/→ t
 
 Everything above is Hoard's **standard** profile.
 Hoard also has a **Steam Frame, right hand only** profile (PAD-PROFILES, 2026-11-05) for the evenings when only the right controller is at hand: the stick carries the volume and the speed and stands in for the D-pad in lists and windows, Y opens the menu in the list, R2 (the trigger) is the shift — R2 + X / B move / delete — and R1 is the view layer (since 2026-12-02, PR #97: one-handed, the trigger is the easier one to hold).
-Its button map is specific to Hoard and does not bind PadView.
+PadView has its own right-hand profile since PV-37 (2026-11-30); what the two share and where they differ is in PadView's `docs/convention-manette.md`, section "Profil « main droite seule »".
 
 Switching profile must work from either hand alone, so the pad help carries it in both applications:
 
