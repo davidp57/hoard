@@ -452,7 +452,7 @@ Hoard a deux profils, à choisir selon ce que tu as sous la main :
 - **Standard (deux mains)** : une manette complète (Xbox, Steam Deck, les deux manettes du Frame). C'est tout ce que décrivent les tableaux plus bas.
 - **Steam Frame, main droite seule** : seulement la manette droite du Frame, donc **A, B, X, Y, R1, R2, le stick droit et son clic (R3)**. Les commandes les plus utiles y sont regroupées.
 
-Le profil se choisit dans **Paramètres → 🎮 Manette → Profil**, ou à la manette avec la ligne **🎮 Profil manette** du menu contextuel. Il est propre à chaque appareil : passer le Frame en main droite ne change rien sur le Steam Deck.
+Le profil se choisit dans **Paramètres → 🎮 Manette → Profil**, ou à la manette avec la ligne **🎮 Profil manette** du menu contextuel. Plus court encore : ouvre la carte des boutons (**Start**, ou la ligne **🎮 Aide manette** du menu dans le profil main droite) puis appuie sur **A** ; la carte passe à l'autre profil et se redessine, **B** la ferme. Ça marche dans les deux sens, avec une seule main. Le profil est propre à chaque appareil : passer le Frame en main droite ne change rien sur le Steam Deck.
 
 Dans le profil **main droite seule**, la gâchette **R2** est la touche de combinaison (sauts, déplacer, supprimer) et **R1** le cadrage et la VR : à une main, la gâchette se tient plus facilement que la tranche. C'est l'inverse du profil Standard.
 
@@ -474,7 +474,7 @@ Dans le profil **main droite seule**, la gâchette **R2** est la touche de combi
 
 Dans toutes les fenêtres (menu, déplacer, supprimer, tags, paramètres, carte des boutons…), le **stick** remplace la croix : il choisit, **A** valide, **B** annule ou ferme. Tenu, il fait défiler comme la croix tenue.
 
-Pour éviter de toucher le volume en réglant la vitesse, seul le sens où le stick est le plus poussé compte. Il n'y a pas d'avance fine dans ce profil : les sauts sous R1 et la vitesse jusqu'à 4× la remplacent. Le menu contextuel ne s'ouvre que depuis la liste, puisque Y fait le plein écran dans le lecteur. La carte des boutons (ligne **🎮 Aide manette** du menu) affiche ce profil quand il est actif.
+Pour éviter de toucher le volume en réglant la vitesse, seul le sens où le stick est le plus poussé compte. Il n'y a pas d'avance fine dans ce profil : les sauts sous R2 et la vitesse jusqu'à 4× la remplacent. Le menu contextuel ne s'ouvre que depuis la liste, puisque Y fait le plein écran dans le lecteur. La carte des boutons (ligne **🎮 Aide manette** du menu) affiche ce profil quand il est actif.
 
 ### Actions — Lecteur vidéo
 

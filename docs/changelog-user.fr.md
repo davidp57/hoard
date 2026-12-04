@@ -8,6 +8,8 @@ Journal des changements visibles par l'utilisateur, sans jargon technique.
 
 ### Modifié
 
+- **Manette : changer de profil d'une seule main.** Ouvre la carte des boutons (Start, ou « 🎮 Aide manette » dans le menu en profil main droite) et appuie sur **A** : Hoard passe à l'autre profil et la carte se met à jour. B la ferme. Avant, la manette droite seule ne pouvait pas quitter le profil Standard.
+
 - **Un joystick ou un volant branché ne perturbe plus la manette.** Hoard ne lit plus qu'une seule manette à la fois : une manette de jeu classique d'abord, sinon celle dont tu viens de te servir. Une manette des gaz laissée à fond ne fait plus défiler la liste ni avancer la vidéo toute seule. Paramètres › Manette affiche la manette lue.
 
 - **Manette, profil « main droite seule » : la gâchette sert de touche de combinaison.** À une main, la gâchette R2 se tient plus facilement que R1. Dans ce profil, maintiens donc **R2** pour les sauts au stick, supprimer (B) et déplacer (X), et **R1** pour déplacer l'image zoomée ou regarder autour en VR. R1 + R2 + stick zoome toujours. Le profil Standard ne change pas.
