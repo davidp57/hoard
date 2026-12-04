@@ -711,6 +711,8 @@ In `frame_right` the right stick has three roles, decided per frame in `_gpPoll`
 
 Windows need no code of their own: they already answer the D-pad buttons, and the stick sends those. The pad help (`openGpOverlay`) renders a separate map for this profile.
 
+Both maps open with a profile group: the current profile, and A leading to the next one (`_gpNextProfile`). While the help is open, `_gpDispatch` gives A to `cycleGpProfile()` and redraws the help, so either hand alone can switch both ways — the standard profile's only other pad route, the context menu, opens with Select on the left controller. The help opens with Start in the standard profile and from the menu's *Aide manette* line in `frame_right`.
+
 ### Immersive VR through WebXR (BL-136)
 
 The 180° modes draw both eyes into the page. A headset such as the Steam Frame

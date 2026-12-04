@@ -53,8 +53,14 @@ Its D-pad keeps the volume while watching (↑/↓ this model's level, ←/→ t
 ## Profiles
 
 Everything above is Hoard's **standard** profile.
-Hoard also has a **Steam Frame, right hand only** profile (PAD-PROFILES, 2026-11-05) for the evenings when only the right controller is at hand: the stick carries the volume and the speed and stands in for the D-pad in lists and windows, Y opens the menu in the list, R1 + X / B move / delete.
-It is specific to Hoard and does not bind PadView.
+Hoard also has a **Steam Frame, right hand only** profile (PAD-PROFILES, 2026-11-05) for the evenings when only the right controller is at hand: the stick carries the volume and the speed and stands in for the D-pad in lists and windows, Y opens the menu in the list, R2 (the trigger) is the shift — R2 + X / B move / delete — and R1 is the view layer (since 2026-12-02, PR #97: one-handed, the trigger is the easier one to hold).
+Its button map is specific to Hoard and does not bind PadView.
+
+Switching profile must work from either hand alone, so the pad help carries it in both applications:
+
+| Gesture | PadView | Hoard |
+|---|---|---|
+| Switch profile | Start (help) then A; or Y in the context menu (Start in the right-hand profile) | Start (help) then A — one-handed, the help opens from the menu's 🎮 Aide manette line; or the context menu's 🎮 Profil manette line (Select in the standard profile, Y in the list in the right-hand one); or Settings → Gamepad |
 
 ## Button names
 

@@ -447,7 +447,7 @@ Hoard has two profiles, to pick according to what you have at hand:
 - **Standard (two hands)**: a full controller (Xbox, Steam Deck, both Frame controllers). This is everything the tables below describe.
 - **Steam Frame, right hand only**: the Frame's right controller alone, so **A, B, X, Y, R1, R2, the right stick and its click (R3)**. The most useful commands are gathered there.
 
-Pick the profile in **Settings → 🎮 Controller → Profile**, or with the controller through the **🎮 Profil manette** line of the context menu. It is specific to each device: switching the Frame to right hand only changes nothing on the Steam Deck.
+Pick the profile in **Settings → 🎮 Controller → Profile**, or with the controller through the **🎮 Profil manette** line of the context menu. Quicker still: open the button map (**Start**, or the menu's **🎮 Aide manette** line in the right-hand profile) and press **A**; the map switches to the other profile and redraws itself, **B** closes it. It works both ways, one-handed. The profile is specific to each device: switching the Frame to right hand only changes nothing on the Steam Deck.
 
 In the **right hand only** profile, the **R2** trigger is the shift (jumps, move, delete) and **R1** the framing and VR layer: one-handed, the trigger is easier to hold than the bumper. This is the reverse of the standard profile.
 
@@ -469,7 +469,7 @@ In the **right hand only** profile, the **R2** trigger is the shift (jumps, move
 
 In every window (menu, move, delete, tags, settings, button map…), the **stick** stands in for the D-pad: it chooses, **A** confirms, **B** cancels or closes. Held, it scrolls as a held D-pad does.
 
-So that setting the speed does not touch the volume, only the direction the stick is pushed furthest counts. There is no fine seek in this profile: the jumps under R1 and the speed up to 4× replace it. The context menu only opens from the list, since Y is fullscreen in the player. The button map (the menu's **🎮 Aide manette** line) shows this profile while it is active.
+So that setting the speed does not touch the volume, only the direction the stick is pushed furthest counts. There is no fine seek in this profile: the jumps under R2 and the speed up to 4× replace it. The context menu only opens from the list, since Y is fullscreen in the player. The button map (the menu's **🎮 Aide manette** line) shows this profile while it is active.
 
 ### Actions — Video Player
 
