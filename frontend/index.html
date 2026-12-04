@@ -9845,9 +9845,15 @@ function setGpProfile(p) {
   showToast(`🎮 Profil : ${GP_PROFILES[p]}`);
 }
 
-function cycleGpProfile() {
+// The profile after the current one, in GP_PROFILES order: what a cycle picks,
+// and what the pad help announces A will pick.
+function _gpNextProfile() {
   const keys = Object.keys(GP_PROFILES);
-  setGpProfile(keys[(keys.indexOf(gpProfile) + 1) % keys.length]);
+  return keys[(keys.indexOf(gpProfile) + 1) % keys.length];
+}
+
+function cycleGpProfile() {
+  setGpProfile(_gpNextProfile());
 }
 
 // The right-hand profile's buttons. Its sticks are read in _gpPoll: ↕ is the
@@ -10815,6 +10821,16 @@ function _gpDispatch(btnIdx, l1, shift, gp, view = false) {
   const owner = _gpPadOwner();
   if (owner === 'overlay') {
     if (btnIdx === 1 || btnIdx === 9) { closeGpOverlay(); return; } // B or Start
+    // A switches the profile and redraws the map for it. Both profiles reach the
+    // help (Start in the standard one, the menu's "Aide manette" one-handed), so
+    // this is the one way back that works from either hand alone. Returning here
+    // keeps A from also firing underneath (play/pause, open).
+    if (btnIdx === 0) {
+      cycleGpProfile();
+      openGpOverlay();
+      _gpVibrate(gp, 40);
+      return;
+    }
     const box = document.getElementById('gp-overlay-box');
     if (btnIdx === 12 || btnIdx === 13) {
       box.scrollBy({ top: btnIdx === 12 ? -120 : 120, behavior: 'smooth' });
@@ -11160,6 +11176,16 @@ function openGpOverlay() {
     .map(i => row(GP_BTN_NAMES[i], AL[map[i]] ?? map[i]))
     .join(''));
 
+  // PAD-PROFILES: first group of either map, so the way out of a profile is the
+  // first thing read. It names the profile A leads to, not just "change".
+  const profileGroup = group(`Profil : ${GP_PROFILES[gpProfile]}`,
+    row('A', `Passer au profil « ${GP_PROFILES[_gpNextProfile()]} »`) +
+    row('Ou', gpOneHand()
+      ? 'Réglages → Manette, ou le menu (Y) dans la liste'
+      : 'Réglages → Manette, ou le menu (Select)'));
+  // A redraw after a switch starts from the top, where that group is.
+  document.getElementById('gp-overlay-box').scrollTop = 0;
+
   // PAD-PROFILES: the right-hand profile gets its own map — listing the standard
   // layers would describe buttons that hand does not have.
   if (gpOneHand()) {
@@ -11169,8 +11195,7 @@ function openGpOverlay() {
       .map(i => row(STICK[i] ?? GP_BTN_NAMES[i], AL[map[i]] ?? map[i])).join('');
     const btns = [0, 1, 2, 3, 11];
     body.innerHTML =
-      group(`Profil : ${GP_PROFILES[gpProfile]}`,
-        row('Changer', 'Réglages → Manette, ou le menu (Y) dans la liste')) +
+      profileGroup +
       group('Liste', row('Stick ↕', 'Curseur') + rows(R.browser, btns)) +
       group('Lecteur',
         row('Stick ↕', 'Volume') +
@@ -11211,6 +11236,7 @@ function openGpOverlay() {
   ];
 
   body.innerHTML =
+    profileGroup +
     layer('Lecteur', playerBase) +
     layer('Lecteur + L1', GP_DEFAULT_MAPPING.l1) +
     layer('Lecteur + R1', GP_DEFAULT_MAPPING.r1) +
