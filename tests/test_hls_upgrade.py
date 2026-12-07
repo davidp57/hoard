@@ -162,3 +162,46 @@ def test_network_errors_count_as_no_answer(server, monkeypatch):
 
     monkeypatch.setattr(main_mod, "_open_public_url", boom)
     assert _hls_upgrade_url(url(240)) == url(240)
+
+
+def test_run_download_hands_the_upgraded_url_to_yt_dlp(server, monkeypatch, tmp_path):
+    """Wiring: _run_download probes first, then yt-dlp gets the better playlist,
+    with its cookies file written for the upgraded URL's host."""
+    import sys
+    import threading
+
+    from tests.test_api import _make_yt_dlp_mock
+
+    routes, _ = server
+    final = "https://media-hls2.example.com/b-hls-10/44985172/44985172_480p.m3u8?pkey=x"
+    routes[url(480)] = ("redirect", final, PLAYLIST)
+    mock = _make_yt_dlp_mock()
+    monkeypatch.setitem(sys.modules, "yt_dlp", mock)
+    job_id = "hls-upgrade-job"
+    main_mod._jobs[job_id] = {
+        "id": job_id,
+        "url": url(240),
+        "source_name": url(240),
+        "status": "pending",
+        "progress": 0,
+        "error": None,
+        "_cancel_event": threading.Event(),
+    }
+    monkeypatch.setattr(main_mod, "_persist_download", lambda job: None)
+    seen_cookie_domain = []
+    real_netscape = main_mod._cookies_to_netscape
+    monkeypatch.setattr(
+        main_mod,
+        "_cookies_to_netscape",
+        lambda c, d: seen_cookie_domain.append(d) or real_netscape(c, d),
+    )
+    try:
+        main_mod._run_download(
+            job_id, url(240), tmp_path, "a=1", "", referer="https://example.com/v", title="t"
+        )
+        call = mock.YoutubeDL.return_value.extract_info.call_args
+        assert call.args[0] == final
+        assert main_mod._jobs[job_id]["source_name"] == final
+        assert seen_cookie_domain == ["media-hls2.example.com"]
+    finally:
+        main_mod._jobs.pop(job_id, None)
