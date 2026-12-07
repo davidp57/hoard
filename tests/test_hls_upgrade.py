@@ -378,6 +378,72 @@ def test_select_drops_a_local_candidate_instead_of_passing_it_on(server, monkeyp
     assert all(not r.full_url.startswith("https://nas.") for r in seen)
 
 
+# xHamster, 2026-12-07: the bookmarklet sends a master rebuilt from the
+# player's playlist as the URL, and the player's own playlist as a candidate.
+XH_DIR = "https://video-nss.xhpingcdn.com/tok==,1765140000/media=hls4/multi=256x144:144p:/031/"
+XH_MASTER = XH_DIR + "_TPL_.h264.mp4.m3u8"
+XH_PLAYER = XH_DIR + "240p.av1.mp4.m3u8"
+
+
+def test_run_download_failing_direct_source_falls_back_to_its_candidates(
+    server, monkeypatch, tmp_path
+):
+    """The rebuilt master 404s in yt-dlp: the player's playlist is downloaded,
+    with the page as Referer; the CDN, another site, gets no page cookies."""
+    routes, _ = server
+    routes[XH_PLAYER] = VOD
+    got, job, opts, domains = _run(
+        monkeypatch,
+        tmp_path,
+        XH_MASTER,
+        page_fails=True,
+        referer=PAGE,
+        candidates=[XH_PLAYER],
+    )
+    assert got == [XH_MASTER, XH_PLAYER]
+    assert job["status"] == "done"
+    assert job["source_name"] == XH_PLAYER
+    assert opts["http_headers"] == {"Referer": PAGE}
+    assert domains == ["video-nss.xhpingcdn.com"]  # the URL's own file, as before
+
+
+def test_run_download_direct_source_that_works_ignores_its_candidates(
+    server, monkeypatch, tmp_path
+):
+    got, job, _, _ = _run(monkeypatch, tmp_path, XH_MASTER, referer=PAGE, candidates=[XH_PLAYER])
+    assert got == [XH_MASTER]
+    assert job["source_name"] == XH_MASTER
+
+
+def test_run_download_failing_direct_source_without_other_candidates_is_an_error(
+    server, monkeypatch, tmp_path
+):
+    """No candidate, or only the URL itself: the error is yt-dlp's, nothing else
+    is tried (no sniffing of a source that is not a page)."""
+    sniffed = []
+    monkeypatch.setattr(main_mod, "_sniff_video_source", lambda *a: sniffed.append(a))
+    for cands in (None, [XH_MASTER]):
+        got, job, _, _ = _run(
+            monkeypatch, tmp_path, XH_MASTER, page_fails=True, referer=PAGE, candidates=cands
+        )
+        assert got == [XH_MASTER]
+        assert job["status"] == "error"
+        assert "No video formats found" in job["error"]
+    assert sniffed == []
+
+
+def test_run_download_failing_direct_source_with_only_live_candidates_is_refused(
+    server, monkeypatch, tmp_path
+):
+    routes, _ = server
+    routes[CAM] = LIVE
+    got, job, _, _ = _run(
+        monkeypatch, tmp_path, XH_MASTER, page_fails=True, referer=PAGE, candidates=[CAM]
+    )
+    assert got == [XH_MASTER]
+    assert job["error"] == HLS_ONLY_LIVE_MESSAGE
+
+
 def test_run_download_page_that_works_ignores_the_candidates(server, monkeypatch, tmp_path):
     """A site yt-dlp knows (X, Reddit...) keeps its extractor."""
     _, seen = server

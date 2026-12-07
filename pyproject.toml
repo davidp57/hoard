@@ -1,6 +1,6 @@
 [project]
 name = "hoard"
-version = "2.9.16"
+version = "2.9.17"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

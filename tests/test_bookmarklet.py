@@ -184,7 +184,10 @@ const src = _bookmarkletInline(_bookmarkletSiteStream);
 if (/%[0-9a-fA-F]{2}/.test(src)) throw new Error('percent escape in embedded code');
 const site = eval('(' + src + ')');
 const win = spec.initials === undefined ? {} : { initials: spec.initials };
-process.stdout.write(JSON.stringify(site({ hostname: spec.host }, win)));
+const perf = { getEntriesByType: () => spec.resources || [] };
+const out = [];
+const v = site({ hostname: spec.host }, win, perf, out);
+process.stdout.write(JSON.stringify({ v, out }));
 """
 
 XH = "xhamster.com"
@@ -193,9 +196,17 @@ MP4_720 = "https://video-nss.xhcdn.com/key=abc/001/024/807/720p.h264.mp4"
 MP4_480 = "https://video-nss.xhcdn.com/key=abc/001/024/807/480p.h264.mp4"
 
 
-def _site(host, initials=None):
+def _site(host, initials=None, resources=None):
+    """What the site step returns: '' (not a known site), a URL, or None
+    (a known site with nothing usable: the bookmarklet sends nothing)."""
+    return _site_full(host, initials, resources)["v"]
+
+
+def _site_full(host, initials=None, resources=None):
     script = _picker_source() + SITE_HARNESS
-    spec = {"host": host} if initials is None else {"host": host, "initials": initials}
+    spec = {"host": host, "resources": resources or []}
+    if initials is not None:
+        spec["initials"] = initials
     out = subprocess.run(
         [NODE, "-e", script],
         input=json.dumps(spec),
@@ -339,8 +350,8 @@ def test_site_stream_skips_unknown_algorithm_and_dummy_ciphertext():
         _xplayer({"hls": {"url": ""}}),
     ],
 )
-def test_site_stream_missing_data_falls_back(initials):
-    assert _site(XH, initials) == ""
+def test_site_stream_missing_data_and_no_cdn_playlist_sends_nothing(initials):
+    assert _site(XH, initials) is None
 
 
 # xHamster, 2026-12-07 (measured in David's console): the main player is MSE, and
@@ -469,11 +480,170 @@ XH_2026_12 = {
 }
 
 
-def test_site_stream_2026_12_opaque_format_falls_through():
-    """Not deciphered yet (yt-dlp/yt-dlp#18209): '' without throwing."""
-    assert _site(XH, _xplayer(XH_2026_12)) == ""
+def test_site_stream_2026_12_opaque_format_falls_through_to_the_cdn():
+    """Not deciphered yet (yt-dlp/yt-dlp#18209): step 2 runs, without throwing."""
+    assert _site(XH, _xplayer(XH_2026_12)) is None
+    res = [{"name": XHP_240_AV1, "initiatorType": "xmlhttprequest"}]
+    assert _site(XH, _xplayer(XH_2026_12), res) == XHP_MASTER
 
 
 def test_site_stream_codec_keyed_hls_with_a_plain_url():
     plain = "https://cdn.xhcdn.com/hls/master.m3u8"
     assert _site(XH, _xplayer({"hls": {"av1": {"url": "x"}, "h264": {"url": plain}}})) == plain
+
+
+# xHamster's CDN step, from Hoard's log of 2026-12-07 (three sends, one page).
+XH_AD_M3U8 = [
+    f"https://media-hls.saawsedge.com/b-hls-27/44985172/44985172_{h}p.m3u8?playlistType=standard"
+    for h in (1080, 720, 480, 360, 240)
+]
+XH_AD_MP4 = "https://tsvideo.sacdnssedge.com/video/ol5_0123456789abcdef.mp4"
+XHP_DIR = (
+    "https://video-nss.xhpingcdn.com/AbC-dEf_123==,1765140000/media=hls4/"
+    "multi=256x144:144p:,426x240:240p:,854x480:480p:,1280x720:720p:/031/758/831/"
+)
+XHP_240_AV1 = XHP_DIR + "240p.av1.mp4.m3u8"
+XHP_MASTER = XHP_DIR + "_TPL_.h264.mp4.m3u8"
+AD_RESOURCES = [{"name": u, "initiatorType": "xmlhttprequest"} for u in XH_AD_M3U8] + [
+    {"name": XH_AD_MP4, "initiatorType": "video"}
+]
+
+
+def test_xhamster_during_the_ad_sends_nothing():
+    """(a) Only the ad's playlists and mp4 on the page: no URL, no candidate."""
+    assert _site_full(XH, resources=AD_RESOURCES) == {"v": None, "out": []}
+
+
+def test_xhamster_after_the_ad_sends_the_h264_master_with_the_original_as_fallback():
+    """(b) The player's 240p AV1 playlist on xhpingcdn, with multi=."""
+    res = AD_RESOURCES + [{"name": XHP_240_AV1, "initiatorType": "xmlhttprequest"}]
+    assert _site_full(XH, resources=res) == {"v": XHP_MASTER, "out": [XHP_240_AV1]}
+
+
+def test_xhamster_cdn_query_string_is_kept():
+    q = "?validfrom=1&hash=x"
+    res = [{"name": XHP_240_AV1 + q, "initiatorType": "xmlhttprequest"}]
+    assert _site_full(XH, resources=res) == {"v": XHP_MASTER + q, "out": [XHP_240_AV1 + q]}
+
+
+def test_xhamster_cdn_playlist_without_multi_is_sent_as_is():
+    """(c) Nothing tells which qualities exist: no guess."""
+    plain_ = "https://video-nss.xhpingcdn.com/key=abc/031/758/831/240p.av1.mp4.m3u8"
+    res = [{"name": plain_, "initiatorType": "xmlhttprequest"}]
+    assert _site_full(XH, resources=res) == {"v": plain_, "out": []}
+
+
+def test_xhamster_cdn_h264_master_already_is_sent_as_is():
+    res = [{"name": XHP_MASTER, "initiatorType": "xmlhttprequest"}]
+    assert _site_full(XH, resources=res) == {"v": XHP_MASTER, "out": []}
+
+
+def test_xhamster_cdn_most_recent_playlist_wins_and_xhcdn_counts():
+    older = XHP_DIR.replace("xhpingcdn", "xhcdn") + "480p.h264.mp4.m3u8"
+    newer = "https://video-nss.xhcdn.com/k/a/b/360p.h264.mp4.m3u8"
+    res = [{"name": older}, {"name": newer}, {"name": XH_AD_M3U8[0]}]
+    assert _site(XH, resources=res) == newer
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "https://video-nss.xhpingcdn.com.evil.example/x/240p.av1.mp4.m3u8",
+        "https://xhpingcdn.com@evil.example/x/240p.av1.mp4.m3u8",
+        "https://evil-xhpingcdn.com/x/240p.av1.mp4.m3u8",
+        "https://video-nss.xhpingcdn.com/x/240p.av1.mp4",
+        "https://video-nss.xhpingcdn.com/x/seg-1.ts?f=a.m3u8",
+    ],
+)
+def test_xhamster_cdn_rejects_other_hosts_and_non_playlists(name):
+    assert _site(XH, resources=[{"name": name}]) is None
+
+
+def test_xhamster_player_data_still_wins_over_the_cdn():
+    res = [{"name": XHP_240_AV1}]
+    assert _site(XH, _xplayer({"hls": {"url": HLS}}), res) == HLS
+
+
+def test_other_site_with_xhpingcdn_entries_is_untouched():
+    """(d) Not an xHamster host: '' and the generic picker runs as before."""
+    res = [{"name": XHP_240_AV1}]
+    assert _site_full("example.com", resources=res) == {"v": "", "out": []}
+
+
+# The whole bookmarklet, built by _buildBookmarkletCode: what it POSTs to
+# Hoard, and the texts its dialog shows. fetch never resolves: only the send
+# itself is under test.
+FULL_HARNESS = r"""
+const spec = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+global.window = { location: { href: 'https://hoard.example/' } };
+global.cfg = { download_token: 'tok' };
+// No '%XX' in it (see the picker's embedding rules): no decoding needed.
+const code = _buildBookmarkletCode().slice('javascript:'.length);
+function el() {
+  return { style: {}, children: [], appendChild(c) { this.children.push(c); } };
+}
+const made = [];
+const doc = {
+  getElementById: () => null,
+  createElement: () => { const e = el(); made.push(e); return e; },
+  querySelectorAll: () => [],
+  body: el(), cookie: '', title: 'T',
+};
+const loc = { hostname: spec.host, href: 'https://' + spec.host + '/videos/x' };
+const posts = [];
+const fakeFetch = (url, opts) => {
+  posts.push({ url, body: JSON.parse(opts.body) });
+  return new Promise(() => {});
+};
+const win = { performance: { getEntriesByType: () => spec.resources || [] }, open: () => {} };
+const run = new Function(
+  'document', 'location', 'window', 'fetch', 'setTimeout', 'setInterval', 'clearInterval', code);
+run(doc, loc, win, fakeFetch, () => 0, () => 0, () => {});
+const texts = made.map((e) => e.textContent).filter((t) => t);
+process.stdout.write(JSON.stringify({ posts, texts }));
+"""
+
+
+def _bookmarklet_run(host, resources):
+    html = INDEX.read_text(encoding="utf-8")
+    build = re.search(r"\nfunction _buildBookmarkletCode\(\) \{.*?\n\}\n", html, re.S)
+    assert build, "_buildBookmarkletCode not found in index.html"
+    out = subprocess.run(
+        [NODE, "-e", _picker_source() + build.group(0) + FULL_HARNESS],
+        input=json.dumps({"host": host, "resources": resources}),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_bookmarklet_on_xhamster_during_the_ad_shows_the_error_and_posts_nothing():
+    got = _bookmarklet_run(XH, AD_RESOURCES)
+    assert got["posts"] == []
+    assert "\u274c" in got["texts"]
+    assert "Pub en cours ou vid\u00e9o pas encore lanc\u00e9e\u00a0: relance l\u2019envoi" in (
+        " ".join(got["texts"])
+    )
+
+
+def test_bookmarklet_on_xhamster_after_the_ad_posts_the_master():
+    got = _bookmarklet_run(XH, AD_RESOURCES + [{"name": XHP_240_AV1}])
+    (post,) = got["posts"]
+    assert post["url"] == "https://hoard.example/api/download"
+    assert post["body"]["url"] == XHP_MASTER
+    assert post["body"]["candidates"] == [XHP_240_AV1]
+    assert post["body"]["referer"] == "https://xhamster.com/videos/x"
+
+
+def test_bookmarklet_elsewhere_still_sends_the_page():
+    got = _bookmarklet_run("example.com", [{"name": XHP_240_AV1}])
+    (post,) = got["posts"]
+    # The generic picker: no main <video>, a playlist in the network list, sent
+    # as it is (no rewrite to a master), with no candidates.
+    assert post["body"]["url"] == XHP_240_AV1
+    assert post["body"]["referer"] == "https://example.com/videos/x"
+    assert post["body"]["candidates"] is None

@@ -1944,9 +1944,11 @@ def _run_download(
 ) -> None:
     """Background worker: download a URL via yt-dlp and update the job dict.
 
-    *candidates*: stream manifests the bookmarklet saw on a page whose player is
-    MSE (`blob:`), most recent first; *url* is then that page. They are tried only
-    when yt-dlp cannot get the video from the page itself (see _select_manifest).
+    *candidates*: stream manifests the bookmarklet sent, most recent first, tried
+    only when yt-dlp fails on *url* (see _select_manifest). Without a referer,
+    *url* is a page whose player is MSE (`blob:`) and they are what that player
+    loaded. With one, *url* is a source the bookmarklet resolved and they are its
+    fallbacks (xHamster: the player's own playlist behind a rebuilt master).
     """
     import yt_dlp  # imported here to keep startup fast when yt-dlp isn't needed
 
@@ -2079,29 +2081,41 @@ def _run_download(
         try:
             _extract(url, ydl_opts)
         except yt_dlp.utils.DownloadError as first_err:
-            # Second chances, for a plain page URL only: a referer means the URL
-            # is already a source the bookmarklet resolved, nothing else to try.
-            # 1. The stream manifests the bookmarklet saw the page's MSE player
-            #    load: yt-dlp has no extractor for the page, or the site defeats
-            #    it (xHamster's age check from France). Tried after the page, so
-            #    a site yt-dlp knows keeps its extractor (separate audio, every
-            #    quality), not one raw playlist.
-            # 2. No extractor at all: fetch the HTML for an embedded video or
-            #    iframe source, the bookmarklet's strategy run server-side.
-            if referer:
+            # Second chances. *page* is where the bookmarklet ran: the URL
+            # itself, or the referer when the URL is a source it resolved.
+            # 1. The stream manifests the bookmarklet sent as `candidates`:
+            #    - after a page URL: what the page's MSE player loaded. yt-dlp
+            #      has no extractor for the page, or the site defeats it
+            #      (xHamster's age check from France). Tried after the page, so
+            #      a site yt-dlp knows keeps its extractor (separate audio,
+            #      every quality), not one raw playlist.
+            #    - after a direct source: its fallbacks. xHamster, 2026-12-07:
+            #      the URL is a master playlist rebuilt from the player's own
+            #      one, which stays in `candidates` in case the guess 404s or
+            #      answers something else than a playlist.
+            # 2. A page URL only, with no extractor at all: fetch the HTML for
+            #    an embedded video or iframe source, the bookmarklet's strategy
+            #    run server-side.
+            page = referer or url
+            fallbacks = [c for c in (candidates or []) if c != url]
+            if referer and not fallbacks:
                 raise
             target = None
-            if candidates:
-                logger.info("download: page failed (%s), trying its manifests", first_err)
-                target = _select_manifest(candidates, url, cookies_str, cookies_file_path)
+            if fallbacks:
+                logger.info(
+                    "download: %s failed (%s), trying its manifests",
+                    "source" if referer else "page",
+                    first_err,
+                )
+                target = _select_manifest(fallbacks, page, cookies_str, cookies_file_path)
                 if target:
-                    target = _hls_upgrade_url(target, url, cookies_str, cookies_file_path)
+                    target = _hls_upgrade_url(target, page, cookies_str, cookies_file_path)
                     # Checked again before yt-dlp, as the sniffed URL below.
                     _check_public_url(target)
                     if (
                         not use_cookies_file
                         and cookies_str
-                        and _bookmarklet_cookies_go_to(target, url)
+                        and _bookmarklet_cookies_go_to(target, page)
                     ):
                         # Same site as the page: its cookies follow the URL's
                         # host. Another site (a CDN) never gets them, as in the
@@ -2114,7 +2128,7 @@ def _run_download(
                                 os.unlink(page_cookies)
                             except OSError:
                                 pass
-            if not target and "Unsupported URL" in str(first_err):
+            if not target and not referer and "Unsupported URL" in str(first_err):
                 target = _sniff_video_source(url, cookies_str)
                 if target:
                     # The sniffed URL comes from the remote page, not from the
@@ -2123,7 +2137,7 @@ def _run_download(
             if not target:
                 raise
             # Use the original page URL as Referer for the CDN request
-            ydl_opts["http_headers"] = {"Referer": url}
+            ydl_opts["http_headers"] = {"Referer": page}
             job["source_name"] = target
             _extract(target, ydl_opts)
 
