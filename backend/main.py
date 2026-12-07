@@ -1744,6 +1744,12 @@ class _HlsContext:
             jar = http.cookiejar.MozillaCookieJar(cookies_file_path)
             try:
                 jar.load(ignore_discard=True, ignore_expires=True)
+                # Expiry 0 marks a session cookie in cookies.txt, as yt-dlp
+                # reads it; Python before 3.13 would take it as long expired.
+                for c in jar:
+                    if c.expires == 0:
+                        c.expires = None
+                        c.discard = True
                 self.jar = jar
             except (OSError, http.cookiejar.LoadError):
                 pass
