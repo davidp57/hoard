@@ -1890,6 +1890,7 @@ def _sync_thread_patch(monkeypatch):
             p["cookies_file_path"],
             p.get("referer"),
             p.get("title"),
+            p.get("candidates"),
         )
 
     monkeypatch.setattr(main_mod, "_enqueue_download", sync_enqueue)
@@ -3945,6 +3946,33 @@ class TestRetryDownload:
         retried = self._history()[0]
         assert retried["referer"] == "https://example.com/page"
         assert retried["title"] == "Depuis la page"
+
+    def test_retry_preserves_the_manifest_candidates(self, monkeypatch):
+        """A blob player's page goes with its manifests; a retry without them
+        would fail on the page again, with no second chance."""
+        import backend.main as main_mod
+
+        _sync_thread_patch(monkeypatch)
+        seen = []
+        monkeypatch.setattr(main_mod, "_run_download", lambda job_id, *a: seen.append(a[-1]))
+        manifests = ["https://cdn.example.com/a_240p.m3u8", "https://cdn.example.com/b.mpd"]
+        client.post(
+            "/api/download",
+            json={"url": "https://example.com/page", "candidates": manifests},
+        )
+        original = self._history()[0]
+        client.post(f"/api/downloads/{original['id']}/retry")
+        assert seen == [manifests, manifests]
+
+    def test_too_many_candidates_rejected(self):
+        resp = client.post(
+            "/api/download",
+            json={
+                "url": "https://example.com/page",
+                "candidates": ["https://a.example/x.m3u8"] * 51,
+            },
+        )
+        assert resp.status_code == 422
 
     def test_retry_of_a_failed_entry(self, monkeypatch):
         """The point of the feature: rescue what was lost."""

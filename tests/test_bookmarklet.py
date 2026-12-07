@@ -8,6 +8,7 @@ the exact one-line source the bookmarklet embeds (_bookmarkletInline), so a
 here too. Skipped when Node is not installed (it is on GitHub's ubuntu runners).
 """
 
+import base64
 import json
 import re
 import shutil
@@ -43,7 +44,9 @@ const nodes = {
 };
 const doc = { querySelectorAll: (sel) => nodes[sel] || [] };
 const perf = { getEntriesByType: () => spec.resources || [] };
-process.stdout.write(JSON.stringify(pick(doc, perf)));
+const out = [];
+const v = pick(doc, perf, out);
+process.stdout.write(JSON.stringify({ v, out }));
 """
 
 
@@ -55,6 +58,16 @@ def _picker_source():
 
 
 def _pick(spec):
+    """What the bookmarklet sends as url ('' = the page URL)."""
+    return _pick_full(spec)["v"]
+
+
+def _candidates(spec):
+    """The manifests the bookmarklet sends as `candidates`."""
+    return _pick_full(spec)["out"]
+
+
+def _pick_full(spec):
     script = _picker_source() + HARNESS
     out = subprocess.run(
         [NODE, "-e", script],
@@ -76,7 +89,8 @@ CAM_M3U8 = "https://edge-hls.saawsedge.com/hls/251503909/251503909_240p.m3u8"
 def test_large_blob_video_sends_page_url():
     """xHamster, 2026-11-23: the main player is MSE (blob:), a seek-bar preview mp4
     and a cam widget are also on the page and in the network list. The page URL
-    must win, so yt-dlp's extractor does the job."""
+    is sent, as before; since 2026-12-07 the cam's m3u8 goes along as a
+    candidate, and the backend drops it as a live stream (test_hls_upgrade.py)."""
     spec = {
         "videos": [
             {"w": 352, "h": 220, "currentSrc": SMALL_MP4},
@@ -87,7 +101,7 @@ def test_large_blob_video_sends_page_url():
             {"name": SMALL_MP4, "initiatorType": "video"},
         ],
     }
-    assert _pick(spec) == ""
+    assert _pick_full(spec) == {"v": "", "out": [CAM_M3U8]}
 
 
 def test_largest_direct_video_wins_over_a_smaller_one_first_in_dom():
@@ -327,3 +341,139 @@ def test_site_stream_skips_unknown_algorithm_and_dummy_ciphertext():
 )
 def test_site_stream_missing_data_falls_back(initials):
     assert _site(XH, initials) == ""
+
+
+# xHamster, 2026-12-07 (measured in David's console): the main player is MSE, and
+# its playlist shows in the Performance API as an XHR, requested again and again.
+XH_PLAYLIST = (
+    "https://media-hls.saawsedge.com/b-hls-27/44985172/44985172_240p.m3u8"
+    "?playlistType=standard&preferredVideoCodec=h264"
+)
+HEAT_PREVIEW = "https://thumb-ah.flixcdn.com/xc/19/heat-preview/fh_heatmap_preview_v6_a-352x220.mp4"
+BLOB_MAIN = {"w": 1280, "h": 720, "currentSrc": "blob:https://xhamster.com/abc"}
+
+
+def test_blob_main_video_sends_page_url_with_the_players_manifest():
+    spec = {
+        "videos": [BLOB_MAIN],
+        "resources": [
+            {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
+            {"name": HEAT_PREVIEW, "initiatorType": "video"},
+            {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
+        ],
+    }
+    assert _pick_full(spec) == {"v": "", "out": [XH_PLAYLIST]}
+
+
+def test_blob_main_video_with_only_a_heat_preview_sends_no_candidate():
+    spec = {
+        "videos": [BLOB_MAIN],
+        "resources": [{"name": HEAT_PREVIEW, "initiatorType": "video"}],
+    }
+    assert _pick_full(spec) == {"v": "", "out": []}
+
+
+def test_blob_main_video_never_falls_back_to_mp4_or_largest_resource():
+    """PR #94's protection: with a blob main video, only manifests count."""
+    spec = {
+        "videos": [BLOB_MAIN],
+        "resources": [
+            {"name": BIG_MP4, "initiatorType": "video"},
+            {"name": "https://cdn.example.com/seg/chunk_001.ts", "initiatorType": "xmlhttprequest"},
+            {"name": "https://cdn.example.com/blob.bin", "transferSize": 9000000},
+        ],
+    }
+    assert _pick_full(spec) == {"v": "", "out": []}
+
+
+def test_blob_main_video_candidates_most_recent_first_deduplicated_capped():
+    cam = CAM_M3U8
+    dash = "https://cdn.example.com/dash/manifest.mpd"
+    extra = [f"https://cdn.example.com/x/{i}.m3u8" for i in range(10)]
+    resources = [{"name": u, "initiatorType": "xmlhttprequest"} for u in extra]
+    resources += [
+        {"name": dash, "initiatorType": "xmlhttprequest"},
+        {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
+        {"name": cam, "initiatorType": "xmlhttprequest"},
+        {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
+    ]
+    out = _candidates({"videos": [BLOB_MAIN], "resources": resources})
+    assert out[:3] == [XH_PLAYLIST, cam, dash]
+    assert len(out) == 8
+    assert len(set(out)) == 8
+
+
+def test_blob_main_video_skips_a_small_videos_manifest_and_previews():
+    small_m3u8 = "https://cdn.example.com/widget/live_240p.m3u8"
+    spec = {
+        "videos": [BLOB_MAIN, {"w": 320, "h": 180, "currentSrc": small_m3u8}],
+        "resources": [
+            {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
+            {"name": "https://cdn.example.com/preview/a.m3u8", "initiatorType": "xmlhttprequest"},
+            {"name": small_m3u8, "initiatorType": "xmlhttprequest"},
+        ],
+    }
+    assert _candidates(spec) == [XH_PLAYLIST]
+
+
+def test_blob_main_video_ignores_iframes():
+    spec = {
+        "videos": [BLOB_MAIN],
+        "iframes": ["https://iframe.mediadelivery.net/embed/1/abc"],
+    }
+    assert _pick(spec) == ""
+
+
+def test_direct_main_video_sends_no_candidate():
+    spec = {
+        "videos": [{"w": 960, "h": 540, "currentSrc": BIG_MP4}],
+        "resources": [{"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"}],
+    }
+    assert _pick_full(spec) == {"v": BIG_MP4, "out": []}
+
+
+def test_picker_without_an_out_array_still_works():
+    """An older caller passing two arguments: blob main video, page URL."""
+    script = (
+        _picker_source()
+        + r"""
+const pick = eval('(' + _bookmarkletInline(_bookmarkletPickVideo) + ')');
+const v = { currentSrc: 'blob:x', src: '', querySelectorAll: () => [],
+  getBoundingClientRect: () => ({ width: 1280, height: 720 }) };
+const doc = { querySelectorAll: (sel) => (sel === 'video' ? [v] : []) };
+const perf = { getEntriesByType: () => [{ name: 'https://a.example/x.m3u8' }] };
+process.stdout.write(JSON.stringify(pick(doc, perf)));
+"""
+    )
+    out = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == ""
+
+
+# 2026-12 player data: hls keyed by codec, URLs opaque base64url strings.
+def _opaque(tag):
+    """A 64-char base64url string, the shape of the 2026-12 URLs."""
+    raw = (tag + "-opaque-abcdefghijklmnopqrstuvwxyz0123456789").encode()[:48]
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+XH_2026_12 = {
+    "hls": {
+        "h264": {"url": _opaque("hls-h264"), "fallback": _opaque("hls-h264-fb")},
+        "av1": {"url": _opaque("hls-av1")},
+    },
+    "standard": {
+        "h264": [{"quality": q, "url": _opaque("std-" + q)} for q in ("240p", "480p", "720p")],
+        "av1": [{"quality": "720p", "url": _opaque("std-av1")}],
+    },
+}
+
+
+def test_site_stream_2026_12_opaque_format_falls_through():
+    """Not deciphered yet (yt-dlp/yt-dlp#18209): '' without throwing."""
+    assert _site(XH, _xplayer(XH_2026_12)) == ""
+
+
+def test_site_stream_codec_keyed_hls_with_a_plain_url():
+    plain = "https://cdn.xhcdn.com/hls/master.m3u8"
+    assert _site(XH, _xplayer({"hls": {"av1": {"url": "x"}, "h264": {"url": plain}}})) == plain

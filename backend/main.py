@@ -761,7 +761,8 @@ def init_db():
                 error       TEXT,
                 created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 finished_at TIMESTAMP,
-                referer     TEXT
+                referer     TEXT,
+                candidates  TEXT
             )
         """)
         # Migration: retrying a download needs the Referer the bookmarklet sent.
@@ -769,6 +770,10 @@ def init_db():
         dl_cols = [r["name"] for r in conn.execute("PRAGMA table_info(downloads)").fetchall()]
         if "referer" not in dl_cols:
             conn.execute("ALTER TABLE downloads ADD COLUMN referer TEXT")
+        # Migration: and the stream manifests it saw (JSON list), the second
+        # chance when yt-dlp cannot use the page URL.
+        if "candidates" not in dl_cols:
+            conn.execute("ALTER TABLE downloads ADD COLUMN candidates TEXT")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_downloads_created ON downloads(created_at DESC)"
         )
@@ -959,6 +964,9 @@ class DownloadRequest(BaseModel):
     referer: str | None = None  # page URL (when url is a direct video source)
     title: str | None = None  # user-supplied filename hint (from bookmarklet page title)
     token: str | None = None  # bookmarklet token; unused when the caller is the Hoard UI
+    # Stream manifests (.m3u8 / .mpd) the bookmarklet saw an MSE player load, most
+    # recent first; tried when yt-dlp cannot use the page URL (see _run_download).
+    candidates: list[str] | None = Field(default=None, max_length=50)
 
 
 class DownloadStatusRequest(BaseModel):
@@ -1037,8 +1045,8 @@ def _persist_download(job: dict) -> None:
             conn.execute(
                 """
                 INSERT INTO downloads (id, url, title, output_name, output_path,
-                                       status, error, finished_at, referer)
-                VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN CURRENT_TIMESTAMP END, ?)
+                                       status, error, finished_at, referer, candidates)
+                VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN CURRENT_TIMESTAMP END, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     output_name = excluded.output_name,
                     output_path = excluded.output_path,
@@ -1056,6 +1064,7 @@ def _persist_download(job: dict) -> None:
                     job.get("error"),
                     1 if finished else 0,
                     params.get("referer"),
+                    json.dumps(params["candidates"]) if params.get("candidates") else None,
                 ),
             )
             conn.commit()
@@ -1662,6 +1671,267 @@ def _sniff_video_source(page_url: str, cookies_str: str | None) -> str | None:
     return None
 
 
+# HLS quality upgrade. The bookmarklet often sends the media playlist the player
+# happened to start with, its lowest quality: xHamster's MSE player fetches
+# `<id>_240p.m3u8` first. Many CDNs name the other qualities the same way, so the
+# higher heights are probed by name before yt-dlp starts. It is a file-name
+# convention, not a list of hosts.
+_HLS_HEIGHT_RE = re.compile(r"^(.*_)(\d{3,4})p(\.m3u8)$", re.IGNORECASE)
+_HLS_UPGRADE_HEIGHTS = (2160, 1440, 1080, 720, 480, 360)
+# Total time the probes may take, and the cap of one probe. A slow CDN costs at
+# most this delay before the download starts, never a failed download.
+HLS_UPGRADE_BUDGET = 5.0
+_HLS_PROBE_TIMEOUT = 2.0
+_HLS_PROBE_HEAD = 512
+_BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/124.0.0.0 Safari/537.36"
+)
+
+
+class DownloadRefused(Exception):
+    """A download Hoard refuses on purpose; its message is shown to the user."""
+
+
+# Error shown when every playlist the bookmarklet found is a live stream.
+HLS_ONLY_LIVE_MESSAGE = "Seul un flux en direct a été trouvé (publicité ?) : rien à télécharger"
+# Bookmarklet manifest candidates kept, and the time spent sorting them.
+HLS_MAX_CANDIDATES = 8
+HLS_SELECT_BUDGET = 6.0
+# Bytes read to decide whether a playlist is live: a VOD media playlist lists
+# every segment, so its end tag may be far down.
+_HLS_LIVE_READ = 512 * 1024
+
+
+def _same_site(target_host: str, page_host: str) -> bool:
+    """*target_host* is the page's host or one of its subdomains, `www.` set
+    aside: where the browser sends the page's cookies (www.xhamster.com →
+    xhamster.com, cdn.xhamster.com). Never wider: no public-suffix guess, so
+    a.co.uk and b.co.uk stay apart, and an IP address only matches itself."""
+    t = (target_host or "").lower().rstrip(".")
+    p = (page_host or "").lower().rstrip(".")
+    if not t or not p:
+        return False
+    base = p[4:] if p.startswith("www.") and p.count(".") >= 2 else p
+    return t in (p, base) or t.endswith("." + base)
+
+
+def _bookmarklet_cookies_go_to(target_url: str, page_url: str | None) -> bool:
+    """The bookmarklet's cookies are the page's document.cookie: they go only to
+    a host of the page's site, as the browser itself would send them. Without a
+    page, the URL is the page."""
+    if not page_url:
+        return True
+    return _same_site(urlparse(target_url).hostname or "", urlparse(page_url).hostname or "")
+
+
+class _HlsContext:
+    """Headers and cookies of the probes: what yt-dlp would send for this job."""
+
+    def __init__(self, referer: str | None, cookies_str: str | None, cookies_file_path: str):
+        self.headers = {"User-Agent": _BROWSER_UA, "Accept": "*/*"}
+        if referer:
+            self.headers["Referer"] = referer
+        self.page = referer
+        self.cookies = cookies_str
+        self.jar = None
+        # Same precedence as _run_download: the persistent cookies file, else the
+        # bookmarklet's cookies.
+        if cookies_file_path and Path(cookies_file_path).is_file():
+            import http.cookiejar
+
+            jar = http.cookiejar.MozillaCookieJar(cookies_file_path)
+            try:
+                jar.load(ignore_discard=True, ignore_expires=True)
+                # Expiry 0 marks a session cookie in cookies.txt, as yt-dlp
+                # reads it; Python before 3.13 would take it as long expired.
+                for c in jar:
+                    if c.expires == 0:
+                        c.expires = None
+                        c.discard = True
+                self.jar = jar
+            except (OSError, http.cookiejar.LoadError):
+                pass
+
+
+def _fetch_playlist(url: str, ctx: _HlsContext, timeout: float, limit: int):
+    """GET *url*; on a 200, return (URL after redirects, its first *limit* bytes
+    as text), else None.
+
+    Every fetched URL goes through _check_public_url, and redirects through the
+    public-only opener, exactly as the URL the user queued."""
+    import http.client
+
+    try:
+        _check_public_url(url)
+        req = urllib.request.Request(url, headers=ctx.headers)
+        # Unredirected: a redirect to another host must not carry the cookies.
+        if ctx.jar is not None:
+            ctx.jar.add_cookie_header(req)
+        elif ctx.cookies and _bookmarklet_cookies_go_to(url, ctx.page):
+            req.add_unredirected_header("Cookie", ctx.cookies)
+        with _open_public_url(req, timeout=timeout) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return None
+            body = resp.read(limit)
+            final = resp.geturl() or url
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+        return None
+    return final, body.decode("utf-8", errors="ignore").lstrip("\ufeff \t\r\n")
+
+
+def _probe_hls_playlist(url: str, ctx: _HlsContext, timeout: float):
+    """The URL *url* ends at when it answers 200 with an HLS playlist, else None.
+    Reads only the head of the body."""
+    got = _fetch_playlist(url, ctx, timeout, _HLS_PROBE_HEAD)
+    if got and got[1].startswith("#EXTM3U"):
+        return got[0]
+    return None
+
+
+def _first_variant(final_url: str, text: str) -> str | None:
+    """The URI of the first variant of a master playlist, made absolute."""
+    from urllib.parse import urljoin
+
+    lines = [ln.strip() for ln in text.splitlines()]
+    for i, line in enumerate(lines):
+        if line.startswith("#EXT-X-STREAM-INF"):
+            for nxt in lines[i + 1 :]:
+                if nxt and not nxt.startswith("#"):
+                    return urljoin(final_url, nxt)
+            return None
+    return None
+
+
+def _manifest_is_live(url: str, ctx: _HlsContext, deadline: float) -> bool | None:
+    """True for a live stream, False for a video on demand, None when unknown
+    (unreachable, not a manifest, out of time).
+
+    HLS: a media playlist without #EXT-X-ENDLIST is live; a master playlist is
+    judged by its first variant. DASH: an MPD of type "dynamic" is live."""
+    for _hop in range(2):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.1:
+            return None
+        got = _fetch_playlist(url, ctx, min(_HLS_PROBE_TIMEOUT, remaining), _HLS_LIVE_READ)
+        if not got:
+            return None
+        final, text = got
+        if text.startswith("<") and "<MPD" in text[:4096]:
+            return bool(re.search(r"<MPD[^>]*\btype\s*=\s*[\"']dynamic[\"']", text))
+        if not text.startswith("#EXTM3U"):
+            return None
+        if "#EXT-X-STREAM-INF" in text:
+            url = _first_variant(final, text)
+            if not url:
+                return None
+            continue
+        if "#EXT-X-ENDLIST" in text:
+            return False
+        # A media playlist cut short by _HLS_LIVE_READ cannot show its end tag.
+        return None if len(text) >= _HLS_LIVE_READ - 1024 else True
+    return None
+
+
+def _is_manifest_url(url: str) -> bool:
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
+    return parsed.scheme in ("http", "https") and parsed.path.lower().endswith((".m3u8", ".mpd"))
+
+
+def _select_manifest(
+    candidates: list[str],
+    referer: str | None = None,
+    cookies_str: str | None = None,
+    cookies_file_path: str = "",
+) -> str | None:
+    """The manifest to download among *candidates*, live streams left out.
+
+    *candidates* are http(s) .m3u8 / .mpd URLs, most recent first (the
+    bookmarklet's order). The first video on demand wins. When every candidate
+    that answered is live (a cam ad beside the player), DownloadRefused: a clean
+    error, never a recording of an ad. A candidate that could not be judged
+    (unreachable, out of time) is no evidence of live: with no video on demand
+    found, the first such one is returned, for yt-dlp to try. None: no usable
+    candidate at all.
+    """
+    pool = []
+    for c in candidates:
+        if not (isinstance(c, str) and _is_manifest_url(c)) or c in pool:
+            continue
+        # A candidate comes from the page, not from the user: a local address is
+        # dropped here, never counted as "unknown" and handed to yt-dlp.
+        try:
+            _check_public_url(c)
+        except ValueError as e:
+            logger.info("download: manifest %s refused: %s", c, e)
+            continue
+        pool.append(c)
+    pool = pool[:HLS_MAX_CANDIDATES]
+    if not pool:
+        return None
+    ctx = _HlsContext(referer, cookies_str, cookies_file_path)
+    deadline = time.monotonic() + HLS_SELECT_BUDGET
+    unknown = []
+    for c in pool:
+        verdict = _manifest_is_live(c, ctx, deadline)
+        logger.info(
+            "download: manifest %s is %s",
+            c,
+            {True: "live, skipped", False: "on demand", None: "unknown"}[verdict],
+        )
+        if verdict is False:
+            return c
+        if verdict is None:
+            unknown.append(c)
+    if unknown:
+        return unknown[0]
+    raise DownloadRefused(HLS_ONLY_LIVE_MESSAGE)
+
+
+def _hls_upgrade_url(
+    url: str,
+    referer: str | None = None,
+    cookies_str: str | None = None,
+    cookies_file_path: str = "",
+) -> str:
+    """Return the best-quality sibling of an HLS playlist named `..._<N>p.m3u8`.
+
+    Tries 2160, 1440, 1080, 720, 480 and 360, highest first and only above N, and
+    keeps the first that answers with a playlist (its URL after redirects). Any
+    other URL, or no better quality, gives *url* back unchanged.
+    """
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return url
+    if parsed.scheme not in ("http", "https"):
+        return url
+    m = _HLS_HEIGHT_RE.match(parsed.path)
+    if not m:
+        return url
+    height = int(m.group(2))
+    ctx = _HlsContext(referer, cookies_str, cookies_file_path)
+    deadline = time.monotonic() + HLS_UPGRADE_BUDGET
+    for h in _HLS_UPGRADE_HEIGHTS:
+        if h <= height:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.1:
+            logger.info("download: quality probe out of time at %sp, keeping %sp", h, height)
+            return url
+        candidate = parsed._replace(path=f"{m.group(1)}{h}p{m.group(3)}").geturl()
+        final = _probe_hls_playlist(candidate, ctx, min(_HLS_PROBE_TIMEOUT, remaining))
+        if final:
+            logger.info("download: upgraded %sp -> %sp", height, h)
+            return final
+    logger.info("download: no higher quality than %sp", height)
+    return url
+
+
 def _run_download(
     job_id: str,
     url: str,
@@ -1670,8 +1940,14 @@ def _run_download(
     cookies_file_path: str,
     referer: str | None = None,
     title: str | None = None,
+    candidates: list[str] | None = None,
 ) -> None:
-    """Background worker: download a URL via yt-dlp and update the job dict."""
+    """Background worker: download a URL via yt-dlp and update the job dict.
+
+    *candidates*: stream manifests the bookmarklet saw on a page whose player is
+    MSE (`blob:`), most recent first; *url* is then that page. They are tried only
+    when yt-dlp cannot get the video from the page itself (see _select_manifest).
+    """
     import yt_dlp  # imported here to keep startup fast when yt-dlp isn't needed
 
     job = _jobs[job_id]
@@ -1717,24 +1993,40 @@ def _run_download(
             "socket_timeout": DOWNLOAD_SOCKET_TIMEOUT,
         }
 
+        # A manifest sent as is (bookmarklet direct pick, player data) must not
+        # be a live stream: refused before anything is recorded. Then a
+        # low-quality HLS playlist named `..._<N>p.m3u8` may have better
+        # siblings. Before the cookies below: their domain follows the URL.
+        if _is_manifest_url(url):
+            _select_manifest([url], referer, cookies_str, cookies_file_path)
+        upgraded = _hls_upgrade_url(url, referer, cookies_str, cookies_file_path)
+        if upgraded != url:
+            url = upgraded
+            job["source_name"] = url
+
         # When downloading a direct video URL extracted from a page, send the
         # page URL as Referer so CDNs that check the origin don't reject us.
         if referer:
             ydl_opts["http_headers"] = {"Referer": referer}
 
         # Cookies: prefer persistent file, fall back to bookmarklet cookies
-        if cookies_file_path and Path(cookies_file_path).is_file():
-            ydl_opts["cookiefile"] = cookies_file_path
-        elif cookies_str:
-            domain = urlparse(url).hostname or ""
+        def _write_cookies_for(target_url: str) -> str:
+            domain = urlparse(target_url).hostname or ""
             netscape_content = _cookies_to_netscape(cookies_str, domain)
-            tmp_fd, tmp_cookies_file = tempfile.mkstemp(suffix=".txt", prefix="hoard_cookies_")
+            tmp_fd, path = tempfile.mkstemp(suffix=".txt", prefix="hoard_cookies_")
             try:
                 with os.fdopen(tmp_fd, "w", encoding="utf-8") as f:
                     f.write(netscape_content)
             except Exception:
                 os.close(tmp_fd)
                 raise
+            return path
+
+        use_cookies_file = bool(cookies_file_path and Path(cookies_file_path).is_file())
+        if use_cookies_file:
+            ydl_opts["cookiefile"] = cookies_file_path
+        elif cookies_str:
+            tmp_cookies_file = _write_cookies_for(url)
             ydl_opts["cookiefile"] = tmp_cookies_file
 
         # yt-dlp emits a 'finished' event even when it skipped the download
@@ -1787,23 +2079,53 @@ def _run_download(
         try:
             _extract(url, ydl_opts)
         except yt_dlp.utils.DownloadError as first_err:
-            # If yt-dlp can't handle the page URL (no extractor), try fetching
-            # the HTML to detect an embedded video/iframe source — same strategy
-            # as the bookmarklet but running server-side.  Only attempt this when
-            # no referer is set (meaning the URL is a plain page, not an already-
-            # resolved direct video source sent by the bookmarklet).
-            if "Unsupported URL" not in str(first_err) or referer:
+            # Second chances, for a plain page URL only: a referer means the URL
+            # is already a source the bookmarklet resolved, nothing else to try.
+            # 1. The stream manifests the bookmarklet saw the page's MSE player
+            #    load: yt-dlp has no extractor for the page, or the site defeats
+            #    it (xHamster's age check from France). Tried after the page, so
+            #    a site yt-dlp knows keeps its extractor (separate audio, every
+            #    quality), not one raw playlist.
+            # 2. No extractor at all: fetch the HTML for an embedded video or
+            #    iframe source, the bookmarklet's strategy run server-side.
+            if referer:
                 raise
-            sniffed = _sniff_video_source(url, cookies_str)
-            if not sniffed:
+            target = None
+            if candidates:
+                logger.info("download: page failed (%s), trying its manifests", first_err)
+                target = _select_manifest(candidates, url, cookies_str, cookies_file_path)
+                if target:
+                    target = _hls_upgrade_url(target, url, cookies_str, cookies_file_path)
+                    # Checked again before yt-dlp, as the sniffed URL below.
+                    _check_public_url(target)
+                    if (
+                        not use_cookies_file
+                        and cookies_str
+                        and _bookmarklet_cookies_go_to(target, url)
+                    ):
+                        # Same site as the page: its cookies follow the URL's
+                        # host. Another site (a CDN) never gets them, as in the
+                        # browser; the page's own cookie file stays as is.
+                        page_cookies = tmp_cookies_file
+                        tmp_cookies_file = _write_cookies_for(target)
+                        ydl_opts["cookiefile"] = tmp_cookies_file
+                        if page_cookies:
+                            try:
+                                os.unlink(page_cookies)
+                            except OSError:
+                                pass
+            if not target and "Unsupported URL" in str(first_err):
+                target = _sniff_video_source(url, cookies_str)
+                if target:
+                    # The sniffed URL comes from the remote page, not from the
+                    # user: it must pass the same check as the URL that was queued.
+                    _check_public_url(target)
+            if not target:
                 raise
-            # The sniffed URL comes from the remote page, not from the user: it must
-            # pass the same check as the URL that was queued.
-            _check_public_url(sniffed)
             # Use the original page URL as Referer for the CDN request
             ydl_opts["http_headers"] = {"Referer": url}
-            job["source_name"] = sniffed
-            _extract(sniffed, ydl_opts)
+            job["source_name"] = target
+            _extract(target, ydl_opts)
 
         if cancel_event.is_set():
             job["status"] = "cancelled"
@@ -1898,6 +2220,7 @@ def _download_worker_loop() -> None:
                 p["cookies_file_path"],
                 p.get("referer"),
                 p.get("title"),
+                p.get("candidates"),
             )
         except Exception as exc:
             # Anything escaping _run_download (a missing yt-dlp, a job removed
@@ -3342,14 +3665,16 @@ def clear_download_history():
 def retry_download(download_id: str, request: Request):
     """Queue the same URL again from a history entry.
 
-    The history keeps the URL, the title hint and the Referer, which is enough
-    to reproduce the original request. Cookies captured by the bookmarklet are
-    deliberately **not** stored — they are session credentials — so a site that
-    needs authentication relies on the persistent cookies.txt setting instead.
+    The history keeps the URL, the title hint, the Referer and the bookmarklet's
+    manifest candidates, which is enough to reproduce the original request.
+    Cookies captured by the bookmarklet are deliberately **not** stored — they
+    are session credentials — so a site that needs authentication relies on the
+    persistent cookies.txt setting instead.
     """
     with get_db() as conn:
         row = conn.execute(
-            "SELECT url, title, referer FROM downloads WHERE id = ?", (download_id,)
+            "SELECT url, title, referer, candidates FROM downloads WHERE id = ?",
+            (download_id,),
         ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="History entry not found")
@@ -3357,7 +3682,15 @@ def retry_download(download_id: str, request: Request):
     logger.info(
         "download retried: from=%s url=%s ip=%s", download_id, row["url"], _client_ip(request)
     )
-    job_id = _queue_download(row["url"], title=row["title"], referer=row["referer"])
+    try:
+        candidates = json.loads(row["candidates"]) if row["candidates"] else None
+    except ValueError:
+        candidates = None
+    if not isinstance(candidates, list):
+        candidates = None
+    job_id = _queue_download(
+        row["url"], title=row["title"], referer=row["referer"], candidates=candidates
+    )
     return {"job_id": job_id}
 
 
@@ -3475,6 +3808,7 @@ def _queue_download(
     title: str | None = None,
     referer: str | None = None,
     cookies: str | None = None,
+    candidates: list[str] | None = None,
 ) -> str:
     """Create a download job and hand it to the sequential queue.
 
@@ -3516,6 +3850,7 @@ def _queue_download(
             "cookies_file_path": cookies_file_path,
             "referer": referer,
             "title": title,
+            "candidates": (candidates or [])[:HLS_MAX_CANDIDATES],
         },
     }
     # Record the attempt right away: a download that never gets off the ground
@@ -3534,7 +3869,13 @@ def start_download(body: DownloadRequest, request: Request):
     """Start a yt-dlp download in the background and return a job_id."""
     _require_download_auth(request, body.token)
     logger.info("download started: url=%s ip=%s", body.url, _client_ip(request))
-    job_id = _queue_download(body.url, title=body.title, referer=body.referer, cookies=body.cookies)
+    job_id = _queue_download(
+        body.url,
+        title=body.title,
+        referer=body.referer,
+        cookies=body.cookies,
+        candidates=body.candidates,
+    )
     return {"job_id": job_id}
 
 
