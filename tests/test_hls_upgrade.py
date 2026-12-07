@@ -385,3 +385,24 @@ def test_run_download_page_that_works_ignores_the_candidates(server, monkeypatch
     assert got == [PAGE]
     assert job["status"] == "done"
     assert seen == []
+
+
+@pytest.mark.parametrize(
+    ("target", "page", "expected"),
+    [
+        ("www.example.com", "www.example.com", True),
+        ("example.com", "www.example.com", True),
+        ("media-hls.example.com", "www.example.com", True),
+        ("media-hls.example.com", "example.com", True),
+        ("evil-example.com", "example.com", False),
+        ("cdn.saawsedge.com", "xhamster.com", False),
+        ("b.co.uk", "a.co.uk", False),
+        ("x.a.co.uk", "a.co.uk", True),
+        ("1.2.3.4", "1.2.3.4", True),
+        ("5.2.3.4", "1.2.3.4", False),
+        ("www.com", "www.com", True),
+        ("example.com", "", False),
+    ],
+)
+def test_same_site_never_widens_past_the_page_host(target, page, expected):
+    assert main_mod._same_site(target, page) is expected

@@ -1704,13 +1704,17 @@ HLS_SELECT_BUDGET = 6.0
 _HLS_LIVE_READ = 512 * 1024
 
 
-def _same_site(host_a: str, host_b: str) -> bool:
-    """Hosts sharing their last two labels (xhamster.com, cdn.xhamster.com): where
-    a browser would send the page's cookies. Rough on two-label suffixes such as
-    co.uk, where it is stricter than needed, never looser."""
-    a = (host_a or "").lower().rstrip(".").split(".")[-2:]
-    b = (host_b or "").lower().rstrip(".").split(".")[-2:]
-    return len(a) == 2 and a == b
+def _same_site(target_host: str, page_host: str) -> bool:
+    """*target_host* is the page's host or one of its subdomains, `www.` set
+    aside: where the browser sends the page's cookies (www.xhamster.com →
+    xhamster.com, cdn.xhamster.com). Never wider: no public-suffix guess, so
+    a.co.uk and b.co.uk stay apart, and an IP address only matches itself."""
+    t = (target_host or "").lower().rstrip(".")
+    p = (page_host or "").lower().rstrip(".")
+    if not t or not p:
+        return False
+    base = p[4:] if p.startswith("www.") and p.count(".") >= 2 else p
+    return t in (p, base) or t.endswith("." + base)
 
 
 def _bookmarklet_cookies_go_to(target_url: str, page_url: str | None) -> bool:
