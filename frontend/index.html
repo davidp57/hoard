@@ -4229,18 +4229,24 @@ let _dlQueueInterval = null;
 // Before all of these, _bookmarkletSiteStream() reads the stream URL from the
 // page's own data on sites where the page URL cannot work server-side.
 
-// Site-specific step, run before _bookmarkletPickVideo. Returns a stream URL, or
-// '' (not a known site, or no usable data) to fall through to the generic picker.
+// Site-specific step, run before _bookmarkletPickVideo. Returns:
+//   ''   not a known site: fall through to the generic picker;
+//   URL  the stream to send, with the page as Referer; *out* (when given) may
+//        receive fallback manifests, sent as `candidates`;
+//   null a known site with nothing usable yet: send NOTHING. The bookmarklet
+//        shows ❌ and never calls /api/download (the generic picker would grab
+//        an ad, see below).
 // Same embedding rules as _bookmarkletPickVideo below.
 //
 // xHamster only, today. Why: under French law xHamster answers anonymous
 // requests from French IPs with an age-verification page, on every mirror, so
 // yt-dlp fails with "No video formats found" (yt-dlp/yt-dlp#15497, open). The
 // user's browser has passed the check, but the cookie proving it is HttpOnly:
-// document.cookie cannot forward it to Hoard. The page's player data, already
-// unlocked, holds the stream URL itself — send that, with the page as Referer.
+// document.cookie cannot forward it to Hoard. So the stream URL is read on the
+// page, in two steps.
 //
-// Mirrors yt-dlp's XHamsterIE (yt_dlp/extractor/xhamster.py, 2026.08.19):
+// Step 1, the player data. Mirrors yt-dlp's XHamsterIE
+// (yt_dlp/extractor/xhamster.py, 2026.08.19):
 // window.initials.xplayerSettings.sources →
 //   1. hls.url, then hls.fallback: the HLS master, every quality in it. yt-dlp
 //      sorts m3u8 first too; its progressive MP4s fail with "Wrong key".
@@ -4254,18 +4260,34 @@ let _dlQueueInterval = null;
 // 2026-12 format, NOT deciphered: sources.hls became keyed by codec
 // (hls.h264 = {url, fallback}, hls.av1 = {url}), standard.<codec> stayed arrays,
 // and every URL is an opaque base64url-like string, not hex. yt-dlp cannot read
-// it either (yt-dlp/yt-dlp#18209, open). plain() rejects such strings, so this
-// returns '' and _bookmarkletPickVideo finds the player's manifest instead. The
-// codec-keyed hls is read anyway, in case a plain URL shows up there.
+// it either (yt-dlp/yt-dlp#18209, open). plain() rejects such strings, so step 1
+// finds nothing and step 2 runs. The codec-keyed hls is read anyway, in case a
+// plain URL shows up there.
 // UNVERIFIED on a live page (anonymous fetches from France get the age page):
 // that window.initials survives on the page as a global, and that it is not stale
 // after an in-site navigation to another video.
+//
+// Step 2, the player's own playlist on xHamster's CDN. A stopgap until
+// yt-dlp/yt-dlp#18209 is fixed and its decipher can be ported to step 1.
+// Hoard's log of 2026-12-07, three sends from one page:
+//   - during the pre-roll ad, the network list held the AD's playlists
+//     (media-hls.saawsedge.com/.../<id>_<N>p.m3u8) and the main <video> played
+//     the ad's mp4 (tsvideo.sacdnssedge.com/video/ol5_<hash>.mp4): Hoard got the
+//     ad. So on xHamster the main <video>'s src and any other host never count;
+//   - after the ad, the real video came from video-nss.xhpingcdn.com, a path
+//     holding `multi=256x144:144p:,...,1280x720:720p:` (the qualities on offer)
+//     and ending in `/240p.av1.mp4.m3u8`: the one quality the player was on.
+// That same path ending in `/_TPL_.h264.mp4.m3u8` is the master playlist with
+// every quality of `multi=` (a send of 2026-11-23 downloaded it fine): yt-dlp
+// picks the best one. H.264, because the NAS is low-power and Hoard plays H.264
+// without transcoding. The player's own URL goes along in *out*, as the
+// backend's fallback should the rebuilt one fail.
+// Hosts accepted: *.xhpingcdn.com (seen 2026-12-07) and *.xhcdn.com, the CDN
+// name yt-dlp's tests and the older player data use. Most recent entry first.
+// No such playlist yet: the ad is still playing, or the video never started.
 // Another site: add its hostname test and its reader here, no framework.
-function _bookmarkletSiteStream(loc, win) {
+function _bookmarkletSiteStream(loc, win, perf, out) {
   if (!/(^|\.)(xhamster\d*\.(com|one|desi)|xhms\.pro|xhday\.com|xhvid\.com)$/i.test(loc.hostname)) return '';
-  var src = null;
-  try { src = win.initials.xplayerSettings.sources; } catch (e) { return ''; }
-  if (!src || typeof src !== 'object') return '';
   /* One of yt-dlp's seven int32 byte generators; s is the running state. */
   function gen(algo, s) {
     return [null,
@@ -4297,31 +4319,53 @@ function _bookmarkletSiteStream(loc, win) {
     if (m) { var d = dec(m[2]); return d ? m[1] + '/' + d + m[3] : ''; }
     return WEB.test(u) ? u : '';
   }
-  var hls = src.hls, std = src.standard, u, i, j, f, h;
-  if (hls && typeof hls === 'object') {
-    u = plain(hls.url) || plain(hls.fallback);
-    if (u) return u;
-    for (h in { h264: 1, av1: 1 }) {
-      f = hls[h];
-      if (f && typeof f === 'object') { u = plain(f.url) || plain(f.fallback); if (u) return u; }
+  function fromData() {
+    var src = null;
+    try { src = win.initials.xplayerSettings.sources; } catch (e) { return ''; }
+    if (!src || typeof src !== 'object') return '';
+    var hls = src.hls, std = src.standard, u, i, j, f, h;
+    if (hls && typeof hls === 'object') {
+      u = plain(hls.url) || plain(hls.fallback);
+      if (u) return u;
+      for (h in { h264: 1, av1: 1 }) {
+        f = hls[h];
+        if (f && typeof f === 'object') { u = plain(f.url) || plain(f.fallback); if (u) return u; }
+      }
     }
-  }
-  if (!std || typeof std !== 'object') return '';
-  var ks = Object.keys(std).sort(function (a, b) { return (b === 'h264') - (a === 'h264'); });
-  var m3u = '', mp4 = '', best = -1;
-  for (i = 0; i < ks.length; i++) {
-    if (!Array.isArray(std[ks[i]])) continue;
-    for (j = 0; j < std[ks[i]].length; j++) {
-      f = std[ks[i]][j];
-      if (!f || typeof f !== 'object') continue;
-      u = plain(f.url) || plain(f.fallback);
-      if (!u) continue;
-      if (/\.m3u8(\?|$)/i.test(u)) { if (!m3u) m3u = u; continue; }
-      h = parseInt(f.quality || f.label, 10) || 0;
-      if (h > best) { best = h; mp4 = u; }
+    if (!std || typeof std !== 'object') return '';
+    var ks = Object.keys(std).sort(function (a, b) { return (b === 'h264') - (a === 'h264'); });
+    var m3u = '', mp4 = '', best = -1;
+    for (i = 0; i < ks.length; i++) {
+      if (!Array.isArray(std[ks[i]])) continue;
+      for (j = 0; j < std[ks[i]].length; j++) {
+        f = std[ks[i]][j];
+        if (!f || typeof f !== 'object') continue;
+        u = plain(f.url) || plain(f.fallback);
+        if (!u) continue;
+        if (/\.m3u8(\?|$)/i.test(u)) { if (!m3u) m3u = u; continue; }
+        h = parseInt(f.quality || f.label, 10) || 0;
+        if (h > best) { best = h; mp4 = u; }
+      }
     }
+    return m3u || mp4;
   }
-  return m3u || mp4;
+  /* Step 2: the player's own playlist on xHamster's CDN, most recent first. */
+  function fromCdn() {
+    if (!perf || !perf.getEntriesByType) return null;
+    var cdn = /^https?:\/\/([^\/?#@]*\.)?(xhpingcdn|xhcdn)\.com(:[0-9]+)?[\/?#]/i;
+    var all = perf.getEntriesByType('resource'), k, u = '';
+    for (k = all.length - 1; k >= 0; k--) {
+      u = all[k] && all[k].name;
+      if (typeof u === 'string' && cdn.test(u) && /^[^?#]*\.m3u8([?#]|$)/i.test(u)) break;
+    }
+    if (k < 0) return null;
+    var q = u.search(/[?#]/), p = q < 0 ? u : u.slice(0, q);
+    var master = p.replace(/\/[^\/]+\.[a-z0-9]+\.mp4\.m3u8$/i, '/_TPL_.h264.mp4.m3u8');
+    if (p.indexOf('multi=') < 0 || master === p) return u;
+    if (out) out.push(u);
+    return master + (q < 0 ? '' : u.slice(q));
+  }
+  return fromData() || fromCdn();
 }
 
 function _bookmarkletPickVideo(doc, perf, out) {
@@ -4439,8 +4483,11 @@ function _buildBookmarkletCode() {
     'if(pct!=null){PC.style.display="block";PF.style.width=pct+"%";}',
     'if(ms>0)setTimeout(bye,ms);}',
     // --- Video source detection: '' means "send the page URL" ---
-    'var C=[];var v=(' + _bookmarkletInline(_bookmarkletSiteStream) + ')(location,window)',
-    '||(' + _bookmarkletInline(_bookmarkletPickVideo) + ')(document,window.performance,C);',
+    // null: xHamster with nothing but the ad on the page (see the function).
+    // Nothing is sent; the ❌ state is the one PadView reads as a failure.
+    'var C=[];var v=(' + _bookmarkletInline(_bookmarkletSiteStream) + ')(location,window,window.performance,C);',
+    'if(v===null){upd("❌","Pub en cours ou vidéo pas encore lancée : relance l’envoi une fois la vidéo en lecture.",null,0);return;}',
+    'v=v||(' + _bookmarkletInline(_bookmarkletPickVideo) + ')(document,window.performance,C);',
     // --- POST to Hoard API, then poll the job until done ---
     'var pu=location.href;',
     'fetch(H+"/api/download",{method:"POST",headers:{"Content-Type":"application/json"},',
