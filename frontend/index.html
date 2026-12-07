@@ -4204,16 +4204,20 @@ let _dlQueueInterval = null;
 //    400x225 rendered. Smaller ones are seek-bar previews, thumbnails and ad or
 //    live-cam widgets; the first <video> in the DOM is often one of them.
 //    - its currentSrc / src, or a <source> inside it, if not blob: → that URL;
-//    - otherwise (blob: means an MSE player, or no source yet) → the page URL.
-//      Strategies 2-5 are NOT tried then: the network list is full of the
+//    - otherwise (blob: means an MSE player, or no source yet) → the most
+//      recent streaming manifest (.m3u8 / .mpd) in the Performance API, which
+//      is what an MSE player loads (xHamster, 2026-12-07: its own
+//      `<id>_240p.m3u8`, fetched over and over by XHR). No manifest → the page
+//      URL. Strategies 2-5 are NOT tried then: the network list is full of the
 //      previews and ads the main player is surrounded by (xHamster, 2026-11-23:
-//      a 240p cam m3u8, then a heat-preview mp4 were downloaded).
+//      a heat-preview mp4 was downloaded). The small videos' URLs and the
+//      preview filter below apply to this scan too.
 // 2. <iframe> pointing to a known video host (no large <video> on the page).
 // 3. Performance API — initiatorType 'video'.
 // 4. Performance API — video file extensions.
 // 5. Performance API — largest resource over 500 KB, skipping non-video types.
-// Strategies 3-5 skip the sources of the small <video> elements rejected in 1,
-// and URLs that name themselves previews or thumbnails.
+// Strategies 1 (manifest scan) and 3-5 skip the sources of the small <video>
+// elements rejected in 1, and URLs that name themselves previews or thumbnails.
 // Nothing found → '' (page URL).
 //
 // Before all of these, _bookmarkletSiteStream() reads the stream URL from the
@@ -4241,6 +4245,12 @@ let _dlQueueInterval = null;
 // little-endian), and the rest is XOR'ed with its output (yt-dlp _ByteGenerator).
 // A plain http(s) URL is used as is (yt-dlp would skip it; the site's own script
 // may have deciphered it in place already).
+// 2026-12 format, NOT deciphered: sources.hls became keyed by codec
+// (hls.h264 = {url, fallback}, hls.av1 = {url}), standard.<codec> stayed arrays,
+// and every URL is an opaque base64url-like string, not hex. yt-dlp cannot read
+// it either (yt-dlp/yt-dlp#18209, open). plain() rejects such strings, so this
+// returns '' and _bookmarkletPickVideo finds the player's manifest instead. The
+// codec-keyed hls is read anyway, in case a plain URL shows up there.
 // UNVERIFIED on a live page (anonymous fetches from France get the age page):
 // that window.initials survives on the page as a global, and that it is not stale
 // after an in-site navigation to another video.
@@ -4285,6 +4295,10 @@ function _bookmarkletSiteStream(loc, win) {
   if (hls && typeof hls === 'object') {
     u = plain(hls.url) || plain(hls.fallback);
     if (u) return u;
+    for (h in { h264: 1, av1: 1 }) {
+      f = hls[h];
+      if (f && typeof f === 'object') { u = plain(f.url) || plain(f.fallback); if (u) return u; }
+    }
   }
   if (!std || typeof std !== 'object') return '';
   var ks = Object.keys(std).sort(function (a, b) { return (b === 'h264') - (a === 'h264'); });
@@ -4326,16 +4340,22 @@ function _bookmarkletPickVideo(doc, perf) {
     for (j = 0; j < cand.length; j++) {
       if (cand[j] && cand[j].indexOf('blob:') !== 0) return cand[j];
     }
-    return '';
+  } else {
+    var fr = doc.querySelectorAll('iframe[src]');
+    var vh = /mediadelivery\.net|bunnycdn\.com|youtube\.com\/embed|player\.vimeo\.com|dailymotion\.com\/embed/i;
+    for (i = 0; i < fr.length; i++) { if (vh.test(fr[i].src)) return fr[i].src; }
   }
-  var fr = doc.querySelectorAll('iframe[src]');
-  var vh = /mediadelivery\.net|bunnycdn\.com|youtube\.com\/embed|player\.vimeo\.com|dailymotion\.com\/embed/i;
-  for (i = 0; i < fr.length; i++) { if (vh.test(fr[i].src)) return fr[i].src; }
   if (!perf || !perf.getEntriesByType) return '';
   var pv = /(^|[\/_.-])(preview|thumbs?|thumbnails?|sprites?)([\/_.-]|$)/i;
   var ee = [], all = perf.getEntriesByType('resource');
   for (i = 0; i < all.length; i++) {
     if (small.indexOf(all[i].name) < 0 && !pv.test(all[i].name)) ee.push(all[i]);
+  }
+  /* Blob main video: its player loaded a manifest, the most recent one wins. */
+  if (main) {
+    var mf = /\.(m3u8|mpd)(\?|$)/i;
+    for (i = ee.length - 1; i >= 0; i--) { if (mf.test(ee[i].name)) return ee[i].name; }
+    return '';
   }
   for (i = ee.length - 1; i >= 0; i--) { if (ee[i].initiatorType === 'video') return ee[i].name; }
   var re = /\.(mp4|m3u8|webm|ts|mov|mkv|avi|flv|m4v|mpd)(\?|$)/i;

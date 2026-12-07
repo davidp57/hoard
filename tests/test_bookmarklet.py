@@ -327,3 +327,106 @@ def test_site_stream_skips_unknown_algorithm_and_dummy_ciphertext():
 )
 def test_site_stream_missing_data_falls_back(initials):
     assert _site(XH, initials) == ""
+
+
+# xHamster, 2026-12-07 (measured in David's console): the main player is MSE, and
+# its playlist shows in the Performance API as an XHR, requested again and again.
+XH_PLAYLIST = (
+    "https://media-hls.saawsedge.com/b-hls-27/44985172/44985172_240p.m3u8"
+    "?playlistType=standard&preferredVideoCodec=h264"
+)
+HEAT_PREVIEW = "https://thumb-ah.flixcdn.com/xc/19/heat-preview/fh_heatmap_preview_v6_a-352x220.mp4"
+BLOB_MAIN = {"w": 1280, "h": 720, "currentSrc": "blob:https://xhamster.com/abc"}
+
+
+def test_blob_main_video_sends_the_players_manifest():
+    spec = {
+        "videos": [BLOB_MAIN],
+        "resources": [
+            {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
+            {"name": HEAT_PREVIEW, "initiatorType": "video"},
+            {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
+        ],
+    }
+    assert _pick(spec) == XH_PLAYLIST
+
+
+def test_blob_main_video_with_only_a_heat_preview_sends_page_url():
+    spec = {
+        "videos": [BLOB_MAIN],
+        "resources": [{"name": HEAT_PREVIEW, "initiatorType": "video"}],
+    }
+    assert _pick(spec) == ""
+
+
+def test_blob_main_video_never_falls_back_to_mp4_or_largest_resource():
+    """PR #94's protection: with a blob main video, only manifests count."""
+    spec = {
+        "videos": [BLOB_MAIN],
+        "resources": [
+            {"name": BIG_MP4, "initiatorType": "video"},
+            {"name": "https://cdn.example.com/seg/chunk_001.ts", "initiatorType": "xmlhttprequest"},
+            {"name": "https://cdn.example.com/blob.bin", "transferSize": 9000000},
+        ],
+    }
+    assert _pick(spec) == ""
+
+
+def test_blob_main_video_takes_the_most_recent_manifest():
+    older = "https://cdn.example.com/dash/manifest.mpd"
+    spec = {
+        "videos": [BLOB_MAIN],
+        "resources": [
+            {"name": older, "initiatorType": "xmlhttprequest"},
+            {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
+        ],
+    }
+    assert _pick(spec) == XH_PLAYLIST
+
+
+def test_blob_main_video_skips_a_small_videos_manifest_and_previews():
+    small_m3u8 = "https://cdn.example.com/widget/live_240p.m3u8"
+    spec = {
+        "videos": [BLOB_MAIN, {"w": 320, "h": 180, "currentSrc": small_m3u8}],
+        "resources": [
+            {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
+            {"name": "https://cdn.example.com/preview/clip.m3u8", "initiatorType": "xmlhttprequest"},
+            {"name": small_m3u8, "initiatorType": "xmlhttprequest"},
+        ],
+    }
+    assert _pick(spec) == XH_PLAYLIST
+
+
+def test_blob_main_video_ignores_iframes():
+    spec = {
+        "videos": [BLOB_MAIN],
+        "iframes": ["https://iframe.mediadelivery.net/embed/1/abc"],
+    }
+    assert _pick(spec) == ""
+
+
+# 2026-12 player data: hls keyed by codec, URLs opaque base64url strings.
+XH_2026_12 = {
+    "hls": {
+        "h264": {"url": "aHR0cHM6Ly9leGFtcGxlLmNvbS9hYmMtZGVmX2doaS1qa2xtbm9wcXJzdHV2d3h5eg", "fallback": "Zm9vYmFyYmF6cXV4LWFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MDEyMzQ1Njc4OQ"},
+        "av1": {"url": "YXYxLW9wYXF1ZS1zdHJpbmctMDEyMzQ1Njc4OWFiY2RlZmdoaWprbG1ub3BxcnN0dXY"},
+    },
+    "standard": {
+        "h264": [
+            {"quality": "240p", "url": "c3RkLTI0MHAtb3BhcXVlLWFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MDEyMzQ1"},
+            {"quality": "480p", "url": "c3RkLTQ4MHAtb3BhcXVlLWFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MDEyMzQ1"},
+            {"quality": "720p", "url": "c3RkLTcyMHAtb3BhcXVlLWFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MDEyMzQ1"},
+        ],
+        "av1": [{"quality": "720p", "url": "YXYxLXN0ZC1vcGFxdWUtYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo"}],
+    },
+}
+
+
+def test_site_stream_2026_12_opaque_format_falls_through():
+    """Not deciphered yet (yt-dlp/yt-dlp#18209): '' without throwing."""
+    assert _site(XH, _xplayer(XH_2026_12)) == ""
+
+
+def test_site_stream_codec_keyed_hls_with_a_plain_url():
+    plain = "https://cdn.xhcdn.com/hls/master.m3u8"
+    assert _site(XH, _xplayer({"hls": {"av1": {"url": "x"}, "h264": {"url": plain}}})) == plain
