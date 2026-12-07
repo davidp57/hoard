@@ -4211,7 +4211,11 @@ let _dlQueueInterval = null;
 //      URL. Strategies 2-5 are NOT tried then: the network list is full of the
 //      previews and ads the main player is surrounded by (xHamster, 2026-11-23:
 //      a heat-preview mp4 was downloaded). The small videos' URLs and the
-//      preview filter below apply to this scan too.
+//      preview filter below apply to this scan too. Known limit: a cam
+//      widget's live m3u8 (2026-11-23) looks like the player's playlist (same
+//      CDN, same `<id>_240p.m3u8` shape, both refetched); if it loaded last,
+//      it is sent. A live-playlist check is no way out: the player refetching
+//      its own playlist ~21 times suggests it has no #EXT-X-ENDLIST either.
 // 2. <iframe> pointing to a known video host (no large <video> on the page).
 // 3. Performance API — initiatorType 'video'.
 // 4. Performance API — video file extensions.

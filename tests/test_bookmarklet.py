@@ -8,6 +8,7 @@ the exact one-line source the bookmarklet embeds (_bookmarkletInline), so a
 here too. Skipped when Node is not installed (it is on GitHub's ubuntu runners).
 """
 
+import base64
 import json
 import re
 import shutil
@@ -73,21 +74,32 @@ SMALL_MP4 = "https://thumb-ah.flixcdn.com/xc/19/heat-preview/fh_heatmap_preview_
 CAM_M3U8 = "https://edge-hls.saawsedge.com/hls/251503909/251503909_240p.m3u8"
 
 
-def test_large_blob_video_sends_page_url():
+def test_large_blob_video_never_sends_the_preview_mp4():
     """xHamster, 2026-11-23: the main player is MSE (blob:), a seek-bar preview mp4
-    and a cam widget are also on the page and in the network list. The page URL
-    must win, so yt-dlp's extractor does the job."""
+    is also on the page and in the network list. It must never be sent."""
     spec = {
         "videos": [
             {"w": 352, "h": 220, "currentSrc": SMALL_MP4},
             {"w": 1280, "h": 720, "currentSrc": "blob:https://example.com/abc"},
         ],
-        "resources": [
-            {"name": CAM_M3U8, "initiatorType": "xmlhttprequest"},
-            {"name": SMALL_MP4, "initiatorType": "video"},
-        ],
+        "resources": [{"name": SMALL_MP4, "initiatorType": "video"}],
     }
     assert _pick(spec) == ""
+
+
+def test_large_blob_video_cannot_tell_a_cam_manifest_from_the_players():
+    """Known limit since 2026-12-07: with a blob main video, the most recent
+    manifest is sent. A cam widget's live m3u8 (2026-11-23) looks like the
+    player's own playlist (2026-12-07): same CDN, same `<id>_240p.m3u8` shape,
+    both fetched again and again. When the cam loaded last, it is sent."""
+    spec = {
+        "videos": [{"w": 1280, "h": 720, "currentSrc": "blob:https://example.com/abc"}],
+        "resources": [
+            {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
+            {"name": CAM_M3U8, "initiatorType": "xmlhttprequest"},
+        ],
+    }
+    assert _pick(spec) == CAM_M3U8
 
 
 def test_largest_direct_video_wins_over_a_smaller_one_first_in_dom():
@@ -390,7 +402,7 @@ def test_blob_main_video_skips_a_small_videos_manifest_and_previews():
         "videos": [BLOB_MAIN, {"w": 320, "h": 180, "currentSrc": small_m3u8}],
         "resources": [
             {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
-            {"name": "https://cdn.example.com/preview/clip.m3u8", "initiatorType": "xmlhttprequest"},
+            {"name": "https://cdn.example.com/preview/a.m3u8", "initiatorType": "xmlhttprequest"},
             {"name": small_m3u8, "initiatorType": "xmlhttprequest"},
         ],
     }
@@ -406,18 +418,20 @@ def test_blob_main_video_ignores_iframes():
 
 
 # 2026-12 player data: hls keyed by codec, URLs opaque base64url strings.
+def _opaque(tag):
+    """A 64-char base64url string, the shape of the 2026-12 URLs."""
+    raw = (tag + "-opaque-abcdefghijklmnopqrstuvwxyz0123456789").encode()[:48]
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
 XH_2026_12 = {
     "hls": {
-        "h264": {"url": "aHR0cHM6Ly9leGFtcGxlLmNvbS9hYmMtZGVmX2doaS1qa2xtbm9wcXJzdHV2d3h5eg", "fallback": "Zm9vYmFyYmF6cXV4LWFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MDEyMzQ1Njc4OQ"},
-        "av1": {"url": "YXYxLW9wYXF1ZS1zdHJpbmctMDEyMzQ1Njc4OWFiY2RlZmdoaWprbG1ub3BxcnN0dXY"},
+        "h264": {"url": _opaque("hls-h264"), "fallback": _opaque("hls-h264-fb")},
+        "av1": {"url": _opaque("hls-av1")},
     },
     "standard": {
-        "h264": [
-            {"quality": "240p", "url": "c3RkLTI0MHAtb3BhcXVlLWFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MDEyMzQ1"},
-            {"quality": "480p", "url": "c3RkLTQ4MHAtb3BhcXVlLWFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MDEyMzQ1"},
-            {"quality": "720p", "url": "c3RkLTcyMHAtb3BhcXVlLWFiY2RlZmdoaWprbG1ub3BxcnN0dXZ3eHl6MDEyMzQ1"},
-        ],
-        "av1": [{"quality": "720p", "url": "YXYxLXN0ZC1vcGFxdWUtYWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXo"}],
+        "h264": [{"quality": q, "url": _opaque("std-" + q)} for q in ("240p", "480p", "720p")],
+        "av1": [{"quality": "720p", "url": _opaque("std-av1")}],
     },
 }
 
