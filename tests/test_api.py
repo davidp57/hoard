@@ -1890,6 +1890,7 @@ def _sync_thread_patch(monkeypatch):
             p["cookies_file_path"],
             p.get("referer"),
             p.get("title"),
+            p.get("candidates"),
         )
 
     monkeypatch.setattr(main_mod, "_enqueue_download", sync_enqueue)

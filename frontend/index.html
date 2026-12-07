@@ -4204,18 +4204,20 @@ let _dlQueueInterval = null;
 //    400x225 rendered. Smaller ones are seek-bar previews, thumbnails and ad or
 //    live-cam widgets; the first <video> in the DOM is often one of them.
 //    - its currentSrc / src, or a <source> inside it, if not blob: → that URL;
-//    - otherwise (blob: means an MSE player, or no source yet) → the most
-//      recent streaming manifest (.m3u8 / .mpd) in the Performance API, which
-//      is what an MSE player loads (xHamster, 2026-12-07: its own
-//      `<id>_240p.m3u8`, fetched over and over by XHR). No manifest → the page
-//      URL. Strategies 2-5 are NOT tried then: the network list is full of the
+//    - otherwise (blob: means an MSE player, or no source yet) → the page URL,
+//      and *out* (when given) receives the streaming manifests (.m3u8 / .mpd)
+//      of the Performance API, most recent first, at most 8, no duplicates:
+//      what an MSE player loads (xHamster, 2026-12-07: its own
+//      `<id>_240p.m3u8`, fetched over and over by XHR). They go to Hoard as
+//      `candidates`. The backend tries yt-dlp on the page first (a site it
+//      knows keeps its extractor: separate audio, every quality), then the
+//      candidates, dropping live streams: a cam widget's live m3u8
+//      (2026-11-23) looks just like the player's playlist (same CDN, same
+//      `<id>_240p.m3u8` shape), and only its content tells them apart.
+//      Strategies 2-5 are NOT tried then: the network list is full of the
 //      previews and ads the main player is surrounded by (xHamster, 2026-11-23:
 //      a heat-preview mp4 was downloaded). The small videos' URLs and the
-//      preview filter below apply to this scan too. Known limit: a cam
-//      widget's live m3u8 (2026-11-23) looks like the player's playlist (same
-//      CDN, same `<id>_240p.m3u8` shape, both refetched); if it loaded last,
-//      it is sent. A live-playlist check is no way out: the player refetching
-//      its own playlist ~21 times suggests it has no #EXT-X-ENDLIST either.
+//      preview filter below apply to the candidates too.
 // 2. <iframe> pointing to a known video host (no large <video> on the page).
 // 3. Performance API — initiatorType 'video'.
 // 4. Performance API — video file extensions.
@@ -4322,7 +4324,7 @@ function _bookmarkletSiteStream(loc, win) {
   return m3u || mp4;
 }
 
-function _bookmarkletPickVideo(doc, perf) {
+function _bookmarkletPickVideo(doc, perf, out) {
   /* Minimum rendered size of a main video: 400 wide, 16:9 at that width. */
   var MW = 400, MH = 225;
   var vids = doc.querySelectorAll('video');
@@ -4355,10 +4357,12 @@ function _bookmarkletPickVideo(doc, perf) {
   for (i = 0; i < all.length; i++) {
     if (small.indexOf(all[i].name) < 0 && !pv.test(all[i].name)) ee.push(all[i]);
   }
-  /* Blob main video: its player loaded a manifest, the most recent one wins. */
+  /* Blob main video: the page URL goes, with the manifests its player loaded. */
   if (main) {
     var mf = /\.(m3u8|mpd)(\?|$)/i;
-    for (i = ee.length - 1; i >= 0; i--) { if (mf.test(ee[i].name)) return ee[i].name; }
+    for (i = ee.length - 1; i >= 0 && out && out.length < 8; i--) {
+      if (mf.test(ee[i].name) && out.indexOf(ee[i].name) < 0) out.push(ee[i].name);
+    }
     return '';
   }
   for (i = ee.length - 1; i >= 0; i--) { if (ee[i].initiatorType === 'video') return ee[i].name; }
@@ -4435,12 +4439,12 @@ function _buildBookmarkletCode() {
     'if(pct!=null){PC.style.display="block";PF.style.width=pct+"%";}',
     'if(ms>0)setTimeout(bye,ms);}',
     // --- Video source detection: '' means "send the page URL" ---
-    'var v=(' + _bookmarkletInline(_bookmarkletSiteStream) + ')(location,window)',
-    '||(' + _bookmarkletInline(_bookmarkletPickVideo) + ')(document,window.performance);',
+    'var C=[];var v=(' + _bookmarkletInline(_bookmarkletSiteStream) + ')(location,window)',
+    '||(' + _bookmarkletInline(_bookmarkletPickVideo) + ')(document,window.performance,C);',
     // --- POST to Hoard API, then poll the job until done ---
     'var pu=location.href;',
     'fetch(H+"/api/download",{method:"POST",headers:{"Content-Type":"application/json"},',
-    'body:JSON.stringify({url:v||pu,cookies:document.cookie||null,referer:v?pu:null,title:document.title||null,token:K})})',
+    'body:JSON.stringify({url:v||pu,cookies:document.cookie||null,referer:v?pu:null,title:document.title||null,token:K,candidates:C.length?C:null})})',
     '.then(function(r){',
     // 401 means the token was refused — nearly always a bookmark saved before the
     // token was regenerated. Name the remedy; "Erreur 401" tells the user nothing.

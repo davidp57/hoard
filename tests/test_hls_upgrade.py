@@ -4,12 +4,22 @@ The HTTP layer is _open_public_url, replaced here by a fake server that answers
 by URL; nothing reaches the network.
 """
 
+import sys
+import threading
+import time
 import urllib.error
 
 import pytest
 
 import backend.main as main_mod
-from backend.main import _hls_upgrade_url
+from backend.main import (
+    HLS_ONLY_LIVE_MESSAGE,
+    DownloadRefused,
+    _hls_upgrade_url,
+    _HlsContext,
+    _manifest_is_live,
+    _select_manifest,
+)
 
 BASE = "https://media-hls.example.com/b-hls-27/44985172/44985172_{}p.m3u8"
 QUERY = "?playlistType=standard&preferredVideoCodec=h264"
@@ -164,44 +174,178 @@ def test_network_errors_count_as_no_answer(server, monkeypatch):
     assert _hls_upgrade_url(url(240)) == url(240)
 
 
-def test_run_download_hands_the_upgraded_url_to_yt_dlp(server, monkeypatch, tmp_path):
-    """Wiring: _run_download probes first, then yt-dlp gets the better playlist,
-    with its cookies file written for the upgraded URL's host."""
-    import sys
-    import threading
+# ── Live streams left out (_manifest_is_live, _select_manifest) ─────────────────
 
+LIVE = b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nseg1.ts\n#EXTINF:2,\nseg2.ts\n"
+VOD = LIVE + b"#EXT-X-ENDLIST\n"
+CAM = "https://edge-hls.example.com/hls/251503909/251503909_240p.m3u8"
+MAIN = url(240)
+PAGE = "https://xhamster.example/videos/title-xh123"
+
+
+def _live(u):
+    return _manifest_is_live(u, _HlsContext(None, None, ""), time.monotonic() + 5)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (VOD, False),
+        (LIVE, True),
+        (b"#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXTINF:2,\na.ts\n", True),
+        (b'<?xml version="1.0"?><MPD type="dynamic" profiles="x"></MPD>', True),
+        (b'<?xml version="1.0"?><MPD type="static"></MPD>', False),
+        (b"<html>age verification</html>", None),
+    ],
+)
+def test_manifest_is_live_reads_the_playlist(server, body, expected):
+    routes, _ = server
+    routes[MAIN] = body
+    assert _live(MAIN) is expected
+
+
+def test_master_playlist_is_judged_by_its_first_variant(server):
+    routes, seen = server
+    master = "https://cdn.example.com/v/master.m3u8"
+    routes[master] = (
+        b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nlow/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2\nhi.m3u8\n"
+    )
+    routes["https://cdn.example.com/v/low/index.m3u8"] = LIVE
+    assert _live(master) is True
+    routes["https://cdn.example.com/v/low/index.m3u8"] = VOD
+    assert _live(master) is False
+    assert seen[-1].full_url == "https://cdn.example.com/v/low/index.m3u8"
+
+
+def test_unreachable_manifest_is_unknown(server):
+    assert _live(MAIN) is None
+
+
+def test_select_skips_a_live_cam_for_the_players_vod(server):
+    routes, _ = server
+    routes[CAM] = LIVE
+    routes[MAIN] = VOD
+    assert _select_manifest([CAM, MAIN]) == MAIN
+
+
+def test_select_refuses_when_every_candidate_is_live(server):
+    routes, _ = server
+    routes[CAM] = LIVE
+    with pytest.raises(DownloadRefused, match="flux en direct"):
+        _select_manifest([CAM])
+
+
+def test_select_keeps_an_unknown_candidate_rather_than_refusing(server):
+    routes, _ = server
+    routes[CAM] = LIVE
+    assert _select_manifest([CAM, MAIN]) == MAIN
+
+
+def test_select_ignores_what_is_not_a_manifest(server):
+    _, seen = server
+    assert _select_manifest(["https://cdn.example.com/a.mp4", "ftp://x/a.m3u8", 3]) is None
+    assert seen == []
+
+
+# ── Wiring in _run_download ──────────────────────────────────────────────────
+
+
+def _run(monkeypatch, tmp_path, url_, *, page_fails=False, **kw):
+    """Run _run_download with a fake yt-dlp; return (urls yt-dlp got, job, opts)."""
     from tests.test_api import _make_yt_dlp_mock
 
-    routes, _ = server
-    final = "https://media-hls2.example.com/b-hls-10/44985172/44985172_480p.m3u8?pkey=x"
-    routes[url(480)] = ("redirect", final, PLAYLIST)
     mock = _make_yt_dlp_mock()
+    ydl = mock.YoutubeDL.return_value
+    landed = ydl.extract_info.side_effect
+    got = []
+
+    def extract(u, download=False):
+        got.append(u)
+        if page_fails and len(got) == 1:
+            raise mock.utils.DownloadError("ERROR: [XHamster] No video formats found!")
+        return landed(u, download)
+
+    ydl.extract_info.side_effect = extract
     monkeypatch.setitem(sys.modules, "yt_dlp", mock)
-    job_id = "hls-upgrade-job"
+    monkeypatch.setattr(main_mod, "_persist_download", lambda job: None)
+    domains = []
+    real_netscape = main_mod._cookies_to_netscape
+    monkeypatch.setattr(
+        main_mod,
+        "_cookies_to_netscape",
+        lambda c, d: domains.append(d) or real_netscape(c, d),
+    )
+    job_id = "hls-job"
     main_mod._jobs[job_id] = {
         "id": job_id,
-        "url": url(240),
-        "source_name": url(240),
+        "url": url_,
+        "source_name": url_,
         "status": "pending",
         "progress": 0,
         "error": None,
         "_cancel_event": threading.Event(),
     }
-    monkeypatch.setattr(main_mod, "_persist_download", lambda job: None)
-    seen_cookie_domain = []
-    real_netscape = main_mod._cookies_to_netscape
-    monkeypatch.setattr(
-        main_mod,
-        "_cookies_to_netscape",
-        lambda c, d: seen_cookie_domain.append(d) or real_netscape(c, d),
-    )
     try:
-        main_mod._run_download(
-            job_id, url(240), tmp_path, "a=1", "", referer="https://example.com/v", title="t"
-        )
-        call = mock.YoutubeDL.return_value.extract_info.call_args
-        assert call.args[0] == final
-        assert main_mod._jobs[job_id]["source_name"] == final
-        assert seen_cookie_domain == ["media-hls2.example.com"]
+        main_mod._run_download(job_id, url_, tmp_path, "a=1", "", title="t", **kw)
+        return got, main_mod._jobs[job_id], ydl._hoard_opts, domains
     finally:
         main_mod._jobs.pop(job_id, None)
+
+
+def test_run_download_hands_the_upgraded_url_to_yt_dlp(server, monkeypatch, tmp_path):
+    """A playlist sent directly: probed, then yt-dlp gets the better one, with
+    its cookies file written for the upgraded URL's host."""
+    routes, _ = server
+    final = "https://media-hls2.example.com/b-hls-10/44985172/44985172_480p.m3u8?pkey=x"
+    routes[url(480)] = ("redirect", final, PLAYLIST)
+    got, job, _, domains = _run(monkeypatch, tmp_path, url(240), referer=PAGE)
+    assert got == [final]
+    assert job["source_name"] == final
+    assert domains == ["media-hls2.example.com"]
+
+
+def test_run_download_refuses_a_live_playlist_sent_directly(server, monkeypatch, tmp_path):
+    routes, _ = server
+    routes[CAM] = LIVE
+    got, job, _, _ = _run(monkeypatch, tmp_path, CAM, referer=PAGE)
+    assert got == []
+    assert job["status"] == "error"
+    assert job["error"] == HLS_ONLY_LIVE_MESSAGE
+
+
+def test_run_download_2026_11_23_only_a_cam_is_a_clean_error(server, monkeypatch, tmp_path):
+    """Blob main player, the only manifest is a cam ad's live m3u8: the page
+    fails in yt-dlp, the cam is refused, nothing is recorded."""
+    routes, _ = server
+    routes[CAM] = LIVE
+    got, job, _, _ = _run(monkeypatch, tmp_path, PAGE, page_fails=True, candidates=[CAM])
+    assert got == [PAGE]
+    assert job["status"] == "error"
+    assert job["error"] == HLS_ONLY_LIVE_MESSAGE
+
+
+def test_run_download_picks_the_players_vod_upgraded_over_a_newer_cam(
+    server, monkeypatch, tmp_path
+):
+    routes, _ = server
+    routes[CAM] = LIVE
+    routes[MAIN] = VOD
+    routes[url(480)] = PLAYLIST
+    got, job, opts, domains = _run(
+        monkeypatch, tmp_path, PAGE, page_fails=True, candidates=[CAM, MAIN]
+    )
+    assert got == [PAGE, url(480)]
+    assert job["status"] == "done"
+    assert job["source_name"] == url(480)
+    assert opts["http_headers"] == {"Referer": PAGE}
+    # Cookies first written for the page, then for the playlist's host.
+    assert domains == ["xhamster.example", "media-hls.example.com"]
+
+
+def test_run_download_page_that_works_ignores_the_candidates(server, monkeypatch, tmp_path):
+    """A site yt-dlp knows (X, Reddit...) keeps its extractor."""
+    _, seen = server
+    got, job, _, _ = _run(monkeypatch, tmp_path, PAGE, candidates=[MAIN])
+    assert got == [PAGE]
+    assert job["status"] == "done"
+    assert seen == []

@@ -44,7 +44,9 @@ const nodes = {
 };
 const doc = { querySelectorAll: (sel) => nodes[sel] || [] };
 const perf = { getEntriesByType: () => spec.resources || [] };
-process.stdout.write(JSON.stringify(pick(doc, perf)));
+const out = [];
+const v = pick(doc, perf, out);
+process.stdout.write(JSON.stringify({ v, out }));
 """
 
 
@@ -56,6 +58,16 @@ def _picker_source():
 
 
 def _pick(spec):
+    """What the bookmarklet sends as url ('' = the page URL)."""
+    return _pick_full(spec)["v"]
+
+
+def _candidates(spec):
+    """The manifests the bookmarklet sends as `candidates`."""
+    return _pick_full(spec)["out"]
+
+
+def _pick_full(spec):
     script = _picker_source() + HARNESS
     out = subprocess.run(
         [NODE, "-e", script],
@@ -74,32 +86,22 @@ SMALL_MP4 = "https://thumb-ah.flixcdn.com/xc/19/heat-preview/fh_heatmap_preview_
 CAM_M3U8 = "https://edge-hls.saawsedge.com/hls/251503909/251503909_240p.m3u8"
 
 
-def test_large_blob_video_never_sends_the_preview_mp4():
+def test_large_blob_video_sends_page_url():
     """xHamster, 2026-11-23: the main player is MSE (blob:), a seek-bar preview mp4
-    is also on the page and in the network list. It must never be sent."""
+    and a cam widget are also on the page and in the network list. The page URL
+    is sent, as before; since 2026-12-07 the cam's m3u8 goes along as a
+    candidate, and the backend drops it as a live stream (test_hls_upgrade.py)."""
     spec = {
         "videos": [
             {"w": 352, "h": 220, "currentSrc": SMALL_MP4},
             {"w": 1280, "h": 720, "currentSrc": "blob:https://example.com/abc"},
         ],
-        "resources": [{"name": SMALL_MP4, "initiatorType": "video"}],
-    }
-    assert _pick(spec) == ""
-
-
-def test_large_blob_video_cannot_tell_a_cam_manifest_from_the_players():
-    """Known limit since 2026-12-07: with a blob main video, the most recent
-    manifest is sent. A cam widget's live m3u8 (2026-11-23) looks like the
-    player's own playlist (2026-12-07): same CDN, same `<id>_240p.m3u8` shape,
-    both fetched again and again. When the cam loaded last, it is sent."""
-    spec = {
-        "videos": [{"w": 1280, "h": 720, "currentSrc": "blob:https://example.com/abc"}],
         "resources": [
-            {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
             {"name": CAM_M3U8, "initiatorType": "xmlhttprequest"},
+            {"name": SMALL_MP4, "initiatorType": "video"},
         ],
     }
-    assert _pick(spec) == CAM_M3U8
+    assert _pick_full(spec) == {"v": "", "out": [CAM_M3U8]}
 
 
 def test_largest_direct_video_wins_over_a_smaller_one_first_in_dom():
@@ -351,7 +353,7 @@ HEAT_PREVIEW = "https://thumb-ah.flixcdn.com/xc/19/heat-preview/fh_heatmap_previ
 BLOB_MAIN = {"w": 1280, "h": 720, "currentSrc": "blob:https://xhamster.com/abc"}
 
 
-def test_blob_main_video_sends_the_players_manifest():
+def test_blob_main_video_sends_page_url_with_the_players_manifest():
     spec = {
         "videos": [BLOB_MAIN],
         "resources": [
@@ -360,15 +362,15 @@ def test_blob_main_video_sends_the_players_manifest():
             {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
         ],
     }
-    assert _pick(spec) == XH_PLAYLIST
+    assert _pick_full(spec) == {"v": "", "out": [XH_PLAYLIST]}
 
 
-def test_blob_main_video_with_only_a_heat_preview_sends_page_url():
+def test_blob_main_video_with_only_a_heat_preview_sends_no_candidate():
     spec = {
         "videos": [BLOB_MAIN],
         "resources": [{"name": HEAT_PREVIEW, "initiatorType": "video"}],
     }
-    assert _pick(spec) == ""
+    assert _pick_full(spec) == {"v": "", "out": []}
 
 
 def test_blob_main_video_never_falls_back_to_mp4_or_largest_resource():
@@ -381,19 +383,24 @@ def test_blob_main_video_never_falls_back_to_mp4_or_largest_resource():
             {"name": "https://cdn.example.com/blob.bin", "transferSize": 9000000},
         ],
     }
-    assert _pick(spec) == ""
+    assert _pick_full(spec) == {"v": "", "out": []}
 
 
-def test_blob_main_video_takes_the_most_recent_manifest():
-    older = "https://cdn.example.com/dash/manifest.mpd"
-    spec = {
-        "videos": [BLOB_MAIN],
-        "resources": [
-            {"name": older, "initiatorType": "xmlhttprequest"},
-            {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
-        ],
-    }
-    assert _pick(spec) == XH_PLAYLIST
+def test_blob_main_video_candidates_most_recent_first_deduplicated_capped():
+    cam = CAM_M3U8
+    dash = "https://cdn.example.com/dash/manifest.mpd"
+    extra = [f"https://cdn.example.com/x/{i}.m3u8" for i in range(10)]
+    resources = [{"name": u, "initiatorType": "xmlhttprequest"} for u in extra]
+    resources += [
+        {"name": dash, "initiatorType": "xmlhttprequest"},
+        {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
+        {"name": cam, "initiatorType": "xmlhttprequest"},
+        {"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"},
+    ]
+    out = _candidates({"videos": [BLOB_MAIN], "resources": resources})
+    assert out[:3] == [XH_PLAYLIST, cam, dash]
+    assert len(out) == 8
+    assert len(set(out)) == 8
 
 
 def test_blob_main_video_skips_a_small_videos_manifest_and_previews():
@@ -406,7 +413,7 @@ def test_blob_main_video_skips_a_small_videos_manifest_and_previews():
             {"name": small_m3u8, "initiatorType": "xmlhttprequest"},
         ],
     }
-    assert _pick(spec) == XH_PLAYLIST
+    assert _candidates(spec) == [XH_PLAYLIST]
 
 
 def test_blob_main_video_ignores_iframes():
@@ -415,6 +422,32 @@ def test_blob_main_video_ignores_iframes():
         "iframes": ["https://iframe.mediadelivery.net/embed/1/abc"],
     }
     assert _pick(spec) == ""
+
+
+def test_direct_main_video_sends_no_candidate():
+    spec = {
+        "videos": [{"w": 960, "h": 540, "currentSrc": BIG_MP4}],
+        "resources": [{"name": XH_PLAYLIST, "initiatorType": "xmlhttprequest"}],
+    }
+    assert _pick_full(spec) == {"v": BIG_MP4, "out": []}
+
+
+def test_picker_without_an_out_array_still_works():
+    """An older caller passing two arguments: blob main video, page URL."""
+    script = (
+        _picker_source()
+        + r"""
+const pick = eval('(' + _bookmarkletInline(_bookmarkletPickVideo) + ')');
+const v = { currentSrc: 'blob:x', src: '', querySelectorAll: () => [],
+  getBoundingClientRect: () => ({ width: 1280, height: 720 }) };
+const doc = { querySelectorAll: (sel) => (sel === 'video' ? [v] : []) };
+const perf = { getEntriesByType: () => [{ name: 'https://a.example/x.m3u8' }] };
+process.stdout.write(JSON.stringify(pick(doc, perf)));
+"""
+    )
+    out = subprocess.run([NODE, "-e", script], capture_output=True, text=True, timeout=30)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == ""
 
 
 # 2026-12 player data: hls keyed by codec, URLs opaque base64url strings.
