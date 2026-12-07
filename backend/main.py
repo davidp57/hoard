@@ -1662,6 +1662,108 @@ def _sniff_video_source(page_url: str, cookies_str: str | None) -> str | None:
     return None
 
 
+# HLS quality upgrade. The bookmarklet often sends the media playlist the player
+# happened to start with, its lowest quality: xHamster's MSE player fetches
+# `<id>_240p.m3u8` first. Many CDNs name the other qualities the same way, so the
+# higher heights are probed by name before yt-dlp starts. It is a file-name
+# convention, not a list of hosts.
+_HLS_HEIGHT_RE = re.compile(r"^(.*_)(\d{3,4})p(\.m3u8)$", re.IGNORECASE)
+_HLS_UPGRADE_HEIGHTS = (2160, 1440, 1080, 720, 480, 360)
+# Total time the probes may take, and the cap of one probe. A slow CDN costs at
+# most this delay before the download starts, never a failed download.
+HLS_UPGRADE_BUDGET = 5.0
+_HLS_PROBE_TIMEOUT = 2.0
+_HLS_PROBE_HEAD = 512
+_BROWSER_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/124.0.0.0 Safari/537.36"
+)
+
+
+def _probe_hls_playlist(url: str, headers: dict, cookies: str | None, jar, timeout: float):
+    """GET *url* and return the URL it ends at (after redirects) when it answers
+    200 with an HLS playlist, else None. Reads only the head of the body.
+
+    Every probed URL goes through _check_public_url, and redirects through the
+    public-only opener, exactly as the URL the user queued."""
+    import http.client
+
+    try:
+        _check_public_url(url)
+        req = urllib.request.Request(url, headers=headers)
+        # Unredirected: a redirect to another host must not carry them, as yt-dlp
+        # sends cookies only to the domain they belong to.
+        if jar is not None:
+            jar.add_cookie_header(req)
+        elif cookies:
+            req.add_unredirected_header("Cookie", cookies)
+        with _open_public_url(req, timeout=timeout) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return None
+            head = resp.read(_HLS_PROBE_HEAD)
+            final = resp.geturl() or url
+    except (urllib.error.URLError, OSError, ValueError, http.client.HTTPException):
+        return None
+    text = head.decode("utf-8", errors="ignore").lstrip("﻿ \t\r\n")
+    return final if text.startswith("#EXTM3U") else None
+
+
+def _hls_upgrade_url(
+    url: str,
+    referer: str | None = None,
+    cookies_str: str | None = None,
+    cookies_file_path: str = "",
+) -> str:
+    """Return the best-quality sibling of an HLS playlist named `..._<N>p.m3u8`.
+
+    Tries 2160, 1440, 1080, 720, 480 and 360, highest first and only above N, and
+    keeps the first that answers with a playlist (its URL after redirects). Any
+    other URL, or no better quality, gives *url* back unchanged.
+    """
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return url
+    if parsed.scheme not in ("http", "https"):
+        return url
+    m = _HLS_HEIGHT_RE.match(parsed.path)
+    if not m:
+        return url
+    height = int(m.group(2))
+    headers = {"User-Agent": _BROWSER_UA, "Accept": "*/*"}
+    if referer:
+        headers["Referer"] = referer
+    jar = None
+    # Same precedence as _run_download: the persistent cookies file, else the
+    # bookmarklet's cookies.
+    if cookies_file_path and Path(cookies_file_path).is_file():
+        import http.cookiejar
+
+        jar = http.cookiejar.MozillaCookieJar(cookies_file_path)
+        try:
+            jar.load(ignore_discard=True, ignore_expires=True)
+        except (OSError, http.cookiejar.LoadError):
+            jar = None
+    deadline = time.monotonic() + HLS_UPGRADE_BUDGET
+    for h in _HLS_UPGRADE_HEIGHTS:
+        if h <= height:
+            break
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.1:
+            logger.info("download: quality probe out of time at %sp, keeping %sp", h, height)
+            return url
+        candidate = parsed._replace(path=f"{m.group(1)}{h}p{m.group(3)}").geturl()
+        final = _probe_hls_playlist(
+            candidate, headers, cookies_str, jar, min(_HLS_PROBE_TIMEOUT, remaining)
+        )
+        if final:
+            logger.info("download: upgraded %sp -> %sp", height, h)
+            return final
+    logger.info("download: no higher quality than %sp", height)
+    return url
+
+
 def _run_download(
     job_id: str,
     url: str,
@@ -1716,6 +1818,13 @@ def _run_download(
             # every later download waits behind it.
             "socket_timeout": DOWNLOAD_SOCKET_TIMEOUT,
         }
+
+        # A low-quality HLS playlist named `..._<N>p.m3u8` may have better
+        # siblings. Before the cookies below: their domain follows the URL.
+        upgraded = _hls_upgrade_url(url, referer, cookies_str, cookies_file_path)
+        if upgraded != url:
+            url = upgraded
+            job["source_name"] = url
 
         # When downloading a direct video URL extracted from a page, send the
         # page URL as Referer so CDNs that check the origin don't reject us.
