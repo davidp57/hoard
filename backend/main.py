@@ -761,7 +761,8 @@ def init_db():
                 error       TEXT,
                 created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                 finished_at TIMESTAMP,
-                referer     TEXT
+                referer     TEXT,
+                candidates  TEXT
             )
         """)
         # Migration: retrying a download needs the Referer the bookmarklet sent.
@@ -769,6 +770,10 @@ def init_db():
         dl_cols = [r["name"] for r in conn.execute("PRAGMA table_info(downloads)").fetchall()]
         if "referer" not in dl_cols:
             conn.execute("ALTER TABLE downloads ADD COLUMN referer TEXT")
+        # Migration: and the stream manifests it saw (JSON list), the second
+        # chance when yt-dlp cannot use the page URL.
+        if "candidates" not in dl_cols:
+            conn.execute("ALTER TABLE downloads ADD COLUMN candidates TEXT")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_downloads_created ON downloads(created_at DESC)"
         )
@@ -1040,8 +1045,8 @@ def _persist_download(job: dict) -> None:
             conn.execute(
                 """
                 INSERT INTO downloads (id, url, title, output_name, output_path,
-                                       status, error, finished_at, referer)
-                VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN CURRENT_TIMESTAMP END, ?)
+                                       status, error, finished_at, referer, candidates)
+                VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN CURRENT_TIMESTAMP END, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     output_name = excluded.output_name,
                     output_path = excluded.output_path,
@@ -1059,6 +1064,7 @@ def _persist_download(job: dict) -> None:
                     job.get("error"),
                     1 if finished else 0,
                     params.get("referer"),
+                    json.dumps(params["candidates"]) if params.get("candidates") else None,
                 ),
             )
             conn.commit()
@@ -1698,6 +1704,24 @@ HLS_SELECT_BUDGET = 6.0
 _HLS_LIVE_READ = 512 * 1024
 
 
+def _same_site(host_a: str, host_b: str) -> bool:
+    """Hosts sharing their last two labels (xhamster.com, cdn.xhamster.com): where
+    a browser would send the page's cookies. Rough on two-label suffixes such as
+    co.uk, where it is stricter than needed, never looser."""
+    a = (host_a or "").lower().rstrip(".").split(".")[-2:]
+    b = (host_b or "").lower().rstrip(".").split(".")[-2:]
+    return len(a) == 2 and a == b
+
+
+def _bookmarklet_cookies_go_to(target_url: str, page_url: str | None) -> bool:
+    """The bookmarklet's cookies are the page's document.cookie: they go only to
+    a host of the page's site, as the browser itself would send them. Without a
+    page, the URL is the page."""
+    if not page_url:
+        return True
+    return _same_site(urlparse(target_url).hostname or "", urlparse(page_url).hostname or "")
+
+
 class _HlsContext:
     """Headers and cookies of the probes: what yt-dlp would send for this job."""
 
@@ -1705,6 +1729,7 @@ class _HlsContext:
         self.headers = {"User-Agent": _BROWSER_UA, "Accept": "*/*"}
         if referer:
             self.headers["Referer"] = referer
+        self.page = referer
         self.cookies = cookies_str
         self.jar = None
         # Same precedence as _run_download: the persistent cookies file, else the
@@ -1734,7 +1759,7 @@ def _fetch_playlist(url: str, ctx: _HlsContext, timeout: float, limit: int):
         # Unredirected: a redirect to another host must not carry the cookies.
         if ctx.jar is not None:
             ctx.jar.add_cookie_header(req)
-        elif ctx.cookies:
+        elif ctx.cookies and _bookmarklet_cookies_go_to(url, ctx.page):
             req.add_unredirected_header("Cookie", ctx.cookies)
         with _open_public_url(req, timeout=timeout) as resp:
             if getattr(resp, "status", 200) != 200:
@@ -1825,8 +1850,16 @@ def _select_manifest(
     """
     pool = []
     for c in candidates:
-        if isinstance(c, str) and _is_manifest_url(c) and c not in pool:
-            pool.append(c)
+        if not (isinstance(c, str) and _is_manifest_url(c)) or c in pool:
+            continue
+        # A candidate comes from the page, not from the user: a local address is
+        # dropped here, never counted as "unknown" and handed to yt-dlp.
+        try:
+            _check_public_url(c)
+        except ValueError as e:
+            logger.info("download: manifest %s refused: %s", c, e)
+            continue
+        pool.append(c)
     pool = pool[:HLS_MAX_CANDIDATES]
     if not pool:
         return None
@@ -2053,8 +2086,16 @@ def _run_download(
                 target = _select_manifest(candidates, url, cookies_str, cookies_file_path)
                 if target:
                     target = _hls_upgrade_url(target, url, cookies_str, cookies_file_path)
-                    if not use_cookies_file and cookies_str:
-                        # The bookmarklet's cookies follow the URL's host.
+                    # Checked again before yt-dlp, as the sniffed URL below.
+                    _check_public_url(target)
+                    if (
+                        not use_cookies_file
+                        and cookies_str
+                        and _bookmarklet_cookies_go_to(target, url)
+                    ):
+                        # Same site as the page: its cookies follow the URL's
+                        # host. Another site (a CDN) never gets them, as in the
+                        # browser; the page's own cookie file stays as is.
                         page_cookies = tmp_cookies_file
                         tmp_cookies_file = _write_cookies_for(target)
                         ydl_opts["cookiefile"] = tmp_cookies_file
@@ -3614,14 +3655,16 @@ def clear_download_history():
 def retry_download(download_id: str, request: Request):
     """Queue the same URL again from a history entry.
 
-    The history keeps the URL, the title hint and the Referer, which is enough
-    to reproduce the original request. Cookies captured by the bookmarklet are
-    deliberately **not** stored — they are session credentials — so a site that
-    needs authentication relies on the persistent cookies.txt setting instead.
+    The history keeps the URL, the title hint, the Referer and the bookmarklet's
+    manifest candidates, which is enough to reproduce the original request.
+    Cookies captured by the bookmarklet are deliberately **not** stored — they
+    are session credentials — so a site that needs authentication relies on the
+    persistent cookies.txt setting instead.
     """
     with get_db() as conn:
         row = conn.execute(
-            "SELECT url, title, referer FROM downloads WHERE id = ?", (download_id,)
+            "SELECT url, title, referer, candidates FROM downloads WHERE id = ?",
+            (download_id,),
         ).fetchone()
     if row is None:
         raise HTTPException(status_code=404, detail="History entry not found")
@@ -3629,7 +3672,15 @@ def retry_download(download_id: str, request: Request):
     logger.info(
         "download retried: from=%s url=%s ip=%s", download_id, row["url"], _client_ip(request)
     )
-    job_id = _queue_download(row["url"], title=row["title"], referer=row["referer"])
+    try:
+        candidates = json.loads(row["candidates"]) if row["candidates"] else None
+    except ValueError:
+        candidates = None
+    if not isinstance(candidates, list):
+        candidates = None
+    job_id = _queue_download(
+        row["url"], title=row["title"], referer=row["referer"], candidates=candidates
+    )
     return {"job_id": job_id}
 
 

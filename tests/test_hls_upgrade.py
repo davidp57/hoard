@@ -338,8 +338,44 @@ def test_run_download_picks_the_players_vod_upgraded_over_a_newer_cam(
     assert job["status"] == "done"
     assert job["source_name"] == url(480)
     assert opts["http_headers"] == {"Referer": PAGE}
-    # Cookies first written for the page, then for the playlist's host.
-    assert domains == ["xhamster.example", "media-hls.example.com"]
+    # Written for the page only: the CDN is another site, and the browser would
+    # not send it the page's cookies either.
+    assert domains == ["xhamster.example"]
+
+
+def test_run_download_same_site_candidate_gets_the_cookies(server, monkeypatch, tmp_path):
+    routes, _ = server
+    page = "https://www.example.com/videos/x"
+    routes[MAIN] = VOD
+    got, _, _, domains = _run(monkeypatch, tmp_path, page, page_fails=True, candidates=[MAIN])
+    assert got == [page, MAIN]
+    assert domains == ["www.example.com", "media-hls.example.com"]
+
+
+def test_probes_send_no_cookies_to_another_site(server):
+    routes, seen = server
+    routes[CAM] = LIVE
+    routes[MAIN] = VOD
+    _select_manifest([CAM, MAIN], referer=PAGE, cookies_str="sess=1")
+    assert all(r.unredirected_hdrs.get("Cookie") is None for r in seen)
+    seen.clear()
+    _select_manifest([MAIN], referer="https://www.example.com/v", cookies_str="sess=1")
+    assert seen[0].unredirected_hdrs.get("Cookie") == "sess=1"
+
+
+def test_select_drops_a_local_candidate_instead_of_passing_it_on(server, monkeypatch):
+    """A candidate comes from the page: one pointing at the LAN is never
+    'unknown' and handed to yt-dlp."""
+    _, seen = server
+    monkeypatch.setattr(
+        main_mod,
+        "_resolve_host",
+        lambda host: ["192.168.1.10"] if host.startswith("nas.") else ["1.1.1.1"],
+    )
+    lan = "https://nas.example.com/x/a.m3u8"
+    assert _select_manifest([lan]) is None
+    assert _select_manifest([lan, MAIN]) == MAIN  # MAIN unreachable: unknown
+    assert all(not r.full_url.startswith("https://nas.") for r in seen)
 
 
 def test_run_download_page_that_works_ignores_the_candidates(server, monkeypatch, tmp_path):
