@@ -19,11 +19,9 @@ bibliothèque/métadonnées des media centers classiques.
 ## Infrastructure NAS (contexte de déploiement)
 
 - **NAS** : Synology avec DSM ; chemin média `/volume1/downloads` → monté `/media` dans le container.
-- **Docker** géré via **Portainer**.
-- **Domaine** : `dpierron.me` (transfert vers Cloudflare).
-- **Reverse proxy** : Synology built-in (subdomain → container).
-- **Autres stacks Docker** sur le même NAS : SteamPulse, DCSServerBot, et d'autres services self-hosted.
+- **Docker** géré via **Portainer**, derrière le reverse proxy de DSM.
 - Cible matérielle : NAS basse puissance → d'où le mode transcodage audio-only et le souci de ne pas saturer le CPU.
+- Le détail de l'hébergement (image déployée, réglages de la pile, pièges) est dans le wiki : voir *Wiki des projets*.
 
 ---
 
@@ -343,6 +341,23 @@ an agreed target version appears there:
 - Technical lots: one-line summary.
 
 Update after completing a lot, planning new lots, or changing priorities.
+
+---
+
+## Wiki des projets
+
+Règles du wiki, version 2026-12-28c.
+David tient un wiki privé de tous ses projets : dépôt `davidp57/wiki-projets`, clone habituel `D:\dev\wiki-projets`.
+Ces règles sont aussi dans son `CLAUDE.md`, section « Règles de gestion imposées aux sessions de projet ».
+
+- **Trouver les pages** : `grep -rl "davidp57/hoard" wiki/projets` (en-tête `depots:` ; il peut y en avoir plusieurs). Si rien ne sort, le dire à David dès le début et lui proposer une page faite depuis `wiki/projets/_modele/index.md`, `depots:` renseigné. Ne la créer qu'avec son accord.
+- **Au début** : `git pull` sur le wiki. Si ses règles sont plus récentes que la version notée ici, le dire et proposer la mise à jour. Lire les pages du projet ; ouvrir une doc ou une page de `wiki/sujets/` seulement si son `resume:` touche au travail du jour. Rappeler à David ce qui, dans « À faire », est en retard, bloqué ou lié à sa demande.
+- **À la fin**, seulement si une décision a été prise, si quelque chose de réutilisable a été appris ou si « À faire » a changé : mettre à jour la page (ou une doc, ou un sujet), ajouter une ligne à `log.md`, `git pull --rebase`, push sur `main` (permis pour le wiki, malgré les *Git safety rules*). Sinon, ne rien écrire.
+- **Ce qui va dans ce dépôt** : lots, bugs, essais d'un ticket et décisions d'un lot dans `.backlog/` et les issues GitHub ; séquencement dans `ROADMAP.md` ; architecture dans `docs/` et `docs/adr/`. Le wiki y renvoie en une ligne, sans recopier.
+- **Ce qui va dans le wiki** : ce que David doit faire lui-même hors ticket (décider d'une release, répondre à une issue, confirmer un usage), les décisions qui dépassent un lot, l'hébergement réel, les constats sur ses appareils.
+- **Forme** : `type:` et `resume:` (une phrase) sur toute page ; page d'entrée d'environ 100 lignes, détail dans `docs/`. « À faire » est une liste simple, sans numéro ni date. « État » reste stable : ni version, ni nombre de tickets, ni date de release. Avant de committer le retrait d'une ligne de « À faire », dire pourquoi à David (fait, ticket, obsolète) et créer le ticket manquant si l'idée est à garder. Ne pas modifier `index.md` à la racine : il est généré.
+- **Fond** : le code, le README et les tickets font référence. Une règle DCS non évidente porte un statut (`etabli`, `suppose`, `contredit`), sa vérification, la version de DCS et la date. Aucun secret, pas de journal de session brut.
+- **Ce dépôt est public, le wiki est privé** : ne rien recopier du wiki ici.
 
 ---
 
