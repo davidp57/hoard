@@ -60,7 +60,7 @@ Switching profile must work from either hand alone, so the pad help carries it i
 
 | Gesture | PadView | Hoard |
 |---|---|---|
-| Switch profile | Start (help) then A; or Y in the context menu (Start in the right-hand profile) | Start (help) then A — one-handed, the help opens from the menu's 🎮 Aide manette line; or the context menu's 🎮 Profil manette line (Select in the standard profile, Y in the list in the right-hand one); or Settings → Gamepad |
+| Switch profile | Start (help) then A; or Y in the context menu (Start in the right-hand profile); or R2 + Y, in both profiles (ThisVid, xHamster, PV-47) | Start (help) then A — one-handed, the help opens from the menu's 🎮 Aide manette line; or the context menu's 🎮 Profil manette line (Select in the standard profile, Y in the list in the right-hand one); or Settings → Gamepad |
 
 ## Button names
 
