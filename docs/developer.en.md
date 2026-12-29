@@ -696,11 +696,15 @@ screen is drawn before the settings are loaded.
 
 The choice is sticky: another pad takes over only when it is active and the chosen one is idle or worse ranked. With no standard pad listed (the Steam Frame's Chromium may report `''`), the non-standard pads are the best ranked, so a lone Frame pad, or two of them, still work. On a change, `_gpSwitchPad()` clears both pads' nav repeat, nav accumulator and stick-as-D-pad state; the held speed falls back because only the chosen pad feeds it; `_gpPrevButtons` is refreshed for every pad every frame, so a button already held on the new pad is not a press. The choice is exposed as `window.hoardPadChosen` (`{index, id, mapping}`) and shown as *Manette lue* in the *Settings → Gamepad* diagnostic. Connection toasts and the loop restart in `_gpScanConnected()` stay per pad.
 
+### Random pick (FEAT-RANDOM, BL-156)
+
+Page only, no backend change. `playRandomVideo()` draws from `_randomPool()` (the videos of `_gpRenderedList`, minus the open one) with `pickLeastRecent()`: videos ranked by last viewing, weight = cube of the distance to the end of the ranking, ties shuffled. The date is `last_watched` from `/api/files`; a video with no progress counts as never seen, since marking it unwatched stamps the row. `_playedHere` holds what this page has just played or drawn, because the list only learns it when the folder is fetched again.
+
 ### Gamepad profiles (PAD-PROFILES, BL-141)
 
 Two profiles, picked in *Settings → Gamepad* or from the context menu, stored device-local in `localStorage['gamepad_profile']`: a Frame used one-handed must not change the Deck's pad.
 
-- **`standard`** — `GP_DEFAULT_MAPPING`, `GP_BROWSER_MAPPING` and the stick roles in `_gpPoll`, unchanged. The user's `gamepad_mapping` overrides apply here only.
+- **`standard`** — `GP_DEFAULT_MAPPING`, `GP_BROWSER_MAPPING`, `GP_BROWSER_L1` and the stick roles in `_gpPoll`, unchanged. The user's `gamepad_mapping` overrides apply here only.
 - **`frame_right`** — the Steam Frame's right controller alone: A, B, X, Y, R1, R2, right stick, R3. Buttons come from `GP_RIGHT_MAPPING` (`browser`, `player`, and `shift` for both contexts), resolved in `_gpDispatch` after the view layers and before the user overrides.
 
 The two modifiers are named by role, once per frame in `_gpPoll`, and passed down to `_gpStickPadStep` and `_gpDispatch`: `shift` (jumps, delete, move; the standard profile's R1 layers) and `view` (the VR and flat-framing layers). The standard profile maps them to R1 (5) and R2 (7); `frame_right` swaps them — the trigger is the easier one to hold one-handed (David, 2026-12-02). The HUD keeps the physical button names.

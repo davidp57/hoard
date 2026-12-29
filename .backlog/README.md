@@ -17,6 +17,7 @@ Convention détaillée : [`docs/agents/issue-tracker.md`](../docs/agents/issue-t
 
 | Lot | Statut |
 |-----|--------|
+| [FEAT-RANDOM](FEAT-RANDOM/PRD.md) — Choisir une vidéo au hasard dans la liste, plutôt parmi les moins récemment vues (BL-156 ; reste l'essai de David) | 🧑 |
 | [FEAT-STASH](FEAT-STASH/PRD.md) — Hoard trie et lit, Stash garde et décrit : connexion (BL-147), tout ce qui arrive dans `[[_keep` est déclaré à Stash (BL-148), infos de Stash et progression recopiée (BL-149), déplacer et supprimer dans le dossier de Stash (BL-150), préparation et essai par David (BL-151) ; BL-147 à BL-150 livrés en 2.9.6, reste BL-151 ; tags et note de Stash gérés depuis Hoard (BL-152, 2.9.7) ; garder pour éditer avec les tags Identify / Edit, coupe qui hérite de sa source, original dans `[[_edited` (BL-153, 2.9.8) ; « À éditer » et « À identifier » en tags spéciaux (BL-154, 2.9.9) | 🧑 |
 | [PAD-PROFILES](PAD-PROFILES/PRD.md) — Des profils de manette, dont un pour la seule main droite du Steam Frame (BL-141 ; reste l'essai sur le Frame) | 🧑 |
 | [PAD-ZOOM](PAD-ZOOM/PRD.md) — Zoomer dans une vidéo à la manette, comme dans PadView (couche R2 sur vidéo plate BL-140 ; reste l'essai sur le Frame) | 🧑 |

@@ -45,6 +45,12 @@ The **Vu** sort answers "what did I watch last". A folder takes the date of the 
 
 The sort is **remembered**: the criterion and the direction picked in the bar are stored server-side and reapplied when the app reopens, including from another device. **Settings → Tri de la liste** (list sort) shows the current sort and lets you change it without using the bar.
 
+### Random Pick
+
+The **🎲** button in the sort bar plays one video at random from the list. The longer ago a video was watched, the more likely it is to come out; a video never watched, or marked unwatched, counts as the oldest. In a folder of about 70 videos, the older half comes out about 94 times in 100, and the most recently watched quarter less than once in 100.
+
+The draw covers the videos on screen: it follows the tag filter and the search, and leaves sub-folders out. On the gamepad, press **X** in the list, or pick **🎲 Choix aléatoire** in the context menu — also there during playback, to move on to another video.
+
 ### Search
 
 A **🔍** field is available in the sort bar. The search is case-insensitive and recursive within the current folder. Results replace the list; clearing the field (or pressing ✕) returns to normal browsing.
@@ -460,6 +466,7 @@ In the **right hand only** profile, the **R2** trigger is the shift (jumps, move
 | **Y** | Context menu | Fullscreen |
 | **R3** (stick click) | — | Fit / Fill |
 | **R2 + stick** | — | ← back 30 s, → forward 30 s, ↑ forward 60 s, ↓ forward 15 s |
+| **X** | Random pick | — |
 | **R2 + X** | Move the selected entry | Move the file |
 | **R2 + B** | Delete the selected entry | Delete the file |
 | **R1 held + stick** | — | Pan the zoomed picture; in VR mode, look around |
@@ -516,7 +523,8 @@ While R2 is held, a panel at the top left shows the zoom level and a small map o
 | **Left stick Y** | Move cursor (analog) |
 | **A** | Open the selected file or folder |
 | **B** | Go up one level |
-| **X** | Mark the selected entry watched / unwatched |
+| **X** | Random pick |
+| **L1+X** | Mark the selected entry watched / unwatched |
 | **Select** | Open the **context menu** |
 | **Start** | Show the button map |
 | **L1+R1+B** | Delete the selected entry |
@@ -529,15 +537,15 @@ Everything the sort bar and the row buttons offer is reachable from the pad thro
 The menu has two parts:
 
 - **The entry under the cursor** (when one is set) — Open, Mark watched / unwatched, Rename, Tags, Quick folder, Move, Delete.
-- **The current folder** — the five sort criteria and the direction, the tags present in the folder to filter by, New folder, Refresh, Search, Home screen, Downloads, Settings, Pad help.
+- **The current folder** — the five sort criteria and the direction, the tags present in the folder to filter by, Random pick, New folder, Refresh, Search, Home screen, Downloads, Settings, Pad help.
 
 Lines that do not apply to the entry are not shown: "Quick folder" only appears on a folder, "Mark watched" only on a media or a gallery.
 
-**Select opens the menu during playback too**, with the player's own contents: folder start position, mark watched / unwatched, subtitles, fit/fill, playback speed, export segments (when there are any), rename, tags, move, delete, close the player, settings and pad help. It is the only pad path to the **folder start position**, which has no button of its own.
+**Select opens the menu during playback too**, with the player's own contents: folder start position, mark watched / unwatched, random pick, subtitles, fit/fill, playback speed, export segments (when there are any), rename, tags, move, delete, close the player, settings and pad help. It is the only pad path to the **folder start position**, which has no button of its own.
 
 ### Marking Watched Without Opening the File
 
-From the list, **X** or the matching menu entry toggles a media's state without playing it — handy for a film watched elsewhere, or to reset a series you want to start over.
+From the list, **L1 + X** (standard profile) or the matching menu entry toggles a media's state without playing it — handy for a film watched elsewhere, or to reset a series you want to start over.
 
 Marking **unwatched** also rewinds the saved position: an entry shown as unwatched must not resume mid-way. And reopening a file marked watched puts it back to "in progress" — actual playback has the last word.
 

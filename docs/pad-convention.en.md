@@ -44,7 +44,7 @@ Its D-pad keeps the volume while watching (↑/↓ this model's level, ←/→ t
 |---|---|---|
 | **A** | Next | Play / pause |
 | **B** | Previous | Close the player |
-| **X** | Random | Toggle watched |
+| **X** | Random | Toggle watched; in the list, random pick (both profiles, BL-156), with L1 + X to toggle watched |
 | **R1** | free (Stripchat), play / pause (ThisVid) | modifier |
 | **R3** | Debug mode | free |
 | **Guide** | Boss screen | — |
