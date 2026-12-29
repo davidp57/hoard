@@ -1,6 +1,6 @@
 # Lot FEAT-RANDOM — Choisir une vidéo au hasard, plutôt parmi les moins récemment vues
 
-Status: 🔄 in-progress
+Status: 🧑 waiting-human
 
 ## Problem Statement
 
@@ -20,4 +20,4 @@ Aucun changement côté serveur ni en base.
 
 | # | Ticket | Status |
 |---|--------|--------|
-| 01 | [BL-156 — Choix aléatoire dans la liste](tickets/01-random-pick.md) | 🔄 |
+| 01 | [BL-156 — Choix aléatoire dans la liste](tickets/01-random-pick.md) | 🧑 |

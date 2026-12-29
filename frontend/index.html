@@ -2097,7 +2097,7 @@
       <button class="sort-btn" id="sort-watched-btn" onclick="setSortBy('watched')" title="Vu récemment (date du dernier visionnage, dossiers inclus)">Vu</button>
       <button class="sort-btn" id="sort-dir-btn" onclick="toggleSortDir()" title="Inverser l'ordre">&#x2193;</button>
       <div id="refresh-indicator" title="Mise à jour en cours…"></div>
-      <button class="sort-btn" id="random-btn" onclick="playRandomVideo()" title="Choix aléatoire : une vidéo de la liste, plutôt parmi celles vues il y a longtemps" aria-label="Choix aléatoire">&#x1F3B2;</button>
+      <button class="sort-btn" id="random-btn" onclick="this.blur(); playRandomVideo()" title="Choix aléatoire : une vidéo de la liste, plutôt parmi celles vues il y a longtemps" aria-label="Choix aléatoire">&#x1F3B2;</button>
       <button class="sort-btn" onclick="openMkdirModal()" title="Nouveau dossier" style="margin-left:0.4rem">&#x2795;</button>
       <button class="sort-btn" onclick="refreshCurrentFolder()" title="Rafraîchir la liste" id="refresh-btn">&#x21BB;</button>
       <input id="search-input" type="search" placeholder="🔍 Rechercher…" oninput="onSearchInput(this.value)" autocomplete="off">
@@ -5753,8 +5753,9 @@ function openMedia(idx) {
 const _playedHere = new Map();
 
 function _entryLastSeen(entry) {
+  // The later of the two: it may have been watched on another device since.
   const here = _playedHere.get(entry.path);
-  if (here) return here;
+  if (here) return Math.max(here, entry.last_watched || 0);
   // Marking a video unwatched stamps the row with today's date: a video with no
   // progress left counts as never seen, whatever that date says.
   if (!entry.progress?.position && !entry.progress?.percent) return 0;
@@ -5764,8 +5765,8 @@ function _entryLastSeen(entry) {
 // Draw one video, the least recently seen ones first in line. The videos are
 // ranked from the oldest viewing to the latest (never seen = oldest, ties in
 // random order) and weigh the cube of their distance to the end of that ranking:
-// whatever the size of the list, its older half comes out about 94 % of the time
-// and its most recent quarter less than 1 %. By rank and not by age, so that one
+// past a dozen videos or so, the older half comes out more than 9 times in 10
+// and the most recent quarter about once in 100 or less. By rank and not by age, so that one
 // very old viewing cannot crush all the others.
 function pickLeastRecent(videos, lastSeen, rnd = Math.random) {
   const ranked = videos
@@ -5787,6 +5788,8 @@ function _randomPool() {
   return _gpRenderedList.filter(e => e.is_video && e.path !== currentFile?.path);
 }
 
+// The 🎲 button drops the focus before calling this: Space must then pause the
+// video, not press the button again and draw another one.
 function playRandomVideo() {
   const entry = pickLeastRecent(_randomPool(), _entryLastSeen);
   if (!entry) {
@@ -10124,7 +10127,7 @@ function _gpAction(action, gamepad) {
       break;
     case 'toggle_watched':
       // No file open: _gpToggleWatched() acts on the list cursor.
-      if (hasVideo || _gpCursorIdx >= 0) { _gpToggleWatched(); _gpVibrate(gamepad, 60); }
+      if (hasVideo || (_gpCursorIdx >= 0 && !showingHomeScreen)) { _gpToggleWatched(); _gpVibrate(gamepad, 60); }
       break;
     case 'random_video':
       playRandomVideo();

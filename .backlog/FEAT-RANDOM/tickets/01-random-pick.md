@@ -1,6 +1,6 @@
 # BL-156 — Choix aléatoire dans la liste
 
-Status: 🔄 in-progress
+Status: 🧑 waiting-human
 
 ## Quoi
 
@@ -23,3 +23,7 @@ X dans la liste ne faisait rien depuis BL-003 : l'action `toggle_watched` de la 
 ## Tests
 
 `tests/test_random_pick.py` : fréquences du tirage avec un générateur à graine fixe, égalités, listes d'une vidéo ou vide, date retenue pour une entrée.
+
+Vérifié dans Chromium avec une manette simulée (deux profils), son coupé : X, L1 + X, menus, filtre, recherche, barre de tri étroite.
+
+Reste : l'essai de David, sur Firefox et avec une vraie manette (Frame compris).

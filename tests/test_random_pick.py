@@ -90,6 +90,7 @@ def test_last_seen_of_an_entry():
     assert _run(
         """
 _playedHere.set('played', 900);
+_playedHere.set('played-elsewhere-since', 300);
 const seen = (path, position, percent) =>
   _entryLastSeen({ path, last_watched: 500, progress: { position, percent } });
 process.stdout.write(JSON.stringify([
@@ -98,7 +99,8 @@ process.stdout.write(JSON.stringify([
   seen('marked-unwatched', 0, 0),
   seen('barely-opened', 2, 0),
   seen('played', 0, 0),
+  seen('played-elsewhere-since', 12, 3),
   _entryLastSeen({ path: 'no-row' }),
 ]));
 """
-    ) == [500, 500, 0, 500, 900, 0]
+    ) == [500, 500, 0, 500, 900, 500, 0]
