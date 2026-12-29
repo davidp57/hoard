@@ -150,6 +150,7 @@
 
   #sort-bar {
     display: flex;
+    flex-wrap: wrap;  /* narrow list: the search field drops to its own line */
     align-items: center;
     gap: 0.4rem;
     padding: 0.6rem 0.8rem;
@@ -181,7 +182,7 @@
   #refresh-indicator.active { opacity: 1; animation: pulse 1s ease-in-out infinite; }
   @keyframes pulse { 0%,100%{opacity:0.3} 50%{opacity:1} }
   #search-input {
-    flex: 1;
+    flex: 1 1 10rem;
     min-width: 0;
     background: var(--surface2);
     border: 1px solid var(--border);
