@@ -45,6 +45,12 @@ Le tri **Vu** répond à « qu'ai-je regardé en dernier ». Un dossier prend la
 
 Le tri est **mémorisé** : le critère et le sens choisis dans la barre sont enregistrés côté serveur et réappliqués à la réouverture de l'application, y compris depuis un autre appareil. **Paramètres → Tri de la liste** affiche le tri en cours et permet de le changer sans passer par la barre.
 
+### Choix aléatoire
+
+Le bouton **🎲** de la barre de tri lance une vidéo de la liste au hasard. Plus une vidéo a été vue il y a longtemps, plus elle a de chances de sortir ; une vidéo jamais vue, ou marquée non vue, compte comme la plus ancienne. Dans un dossier d'environ 70 vidéos, la moitié la plus ancienne sort environ 94 fois sur 100, et le quart vu le plus récemment moins d'une fois sur 100.
+
+Le tirage porte sur les vidéos affichées : il suit le filtre par tag et la recherche, sans entrer dans les sous-dossiers. À la manette, appuie sur **X** dans la liste, ou choisis **🎲 Choix aléatoire** dans le menu contextuel. La ligne y est aussi pendant la lecture, pour passer à une autre vidéo.
+
 ### Recherche
 
 Un champ **🔍** est disponible dans la barre de tri. La recherche est insensible à la casse et récursive dans le dossier courant. Le résultat remplace la liste ; effacer le champ (ou appuyer sur ✕) revient à la navigation normale.
@@ -465,6 +471,7 @@ Dans le profil **main droite seule**, la gâchette **R2** est la touche de combi
 | **Y** | Menu contextuel | Plein écran |
 | **R3** (clic du stick) | — | Fit / Fill |
 | **R2 + stick** | — | ← reculer de 30 s, → avancer de 30 s, ↑ avancer de 60 s, ↓ avancer de 15 s |
+| **X** | Choix aléatoire | — |
 | **R2 + X** | Déplacer l'entrée sélectionnée | Déplacer le fichier |
 | **R2 + B** | Supprimer l'entrée sélectionnée | Supprimer le fichier |
 | **R1 maintenu + stick** | — | Déplacer l'image zoomée ; en mode VR, regarder autour |
@@ -521,7 +528,8 @@ Tant que R2 est tenu, un encart en haut à gauche affiche le niveau de zoom et u
 | **Stick gauche Y** | Déplacer le curseur (analogique) |
 | **A** | Ouvrir le fichier ou dossier sélectionné |
 | **B** | Remonter d'un niveau |
-| **X** | Marquer l'entrée sélectionnée vue / non vue |
+| **X** | Choix aléatoire |
+| **L1+X** | Marquer l'entrée sélectionnée vue / non vue |
 | **Select** | Ouvrir le **menu contextuel** |
 | **Start** | Afficher la carte des boutons |
 | **L1+R1+B** | Supprimer l'entrée sélectionnée |
@@ -534,15 +542,15 @@ Tout ce que la barre de tri et les boutons de ligne proposent est accessible à 
 Le menu comporte deux parties :
 
 - **L'entrée sous le curseur** (si le curseur est posé) — Ouvrir, Marquer vu / non vu, Renommer, Tags, Accès rapide, Déplacer, Supprimer.
-- **Le dossier courant** — les cinq critères de tri et le sens, les tags présents dans le dossier pour filtrer, Nouveau dossier, Rafraîchir, Rechercher, Écran d'accueil, Téléchargements, Paramètres, Aide manette.
+- **Le dossier courant** — les cinq critères de tri et le sens, les tags présents dans le dossier pour filtrer, Choix aléatoire, Nouveau dossier, Rafraîchir, Rechercher, Écran d'accueil, Téléchargements, Paramètres, Aide manette.
 
 Ce qui ne s'applique pas à l'entrée n'est pas affiché : « Accès rapide » n'apparaît que sur un dossier, « Marquer vu » que sur un média ou une galerie.
 
-**Select ouvre aussi le menu pendant la lecture**, avec le contenu du lecteur : ⏱ Départ du dossier, Marquer vu / non vu, Sous-titres, Fit/Fill, Vitesse de lecture, Exporter les segments (s'il y en a), Renommer, Tags, Déplacer, Supprimer, Fermer le lecteur, Paramètres et Aide manette. C'est le seul chemin manette vers **⏱ Départ du dossier**, qui n'a pas de bouton dédié.
+**Select ouvre aussi le menu pendant la lecture**, avec le contenu du lecteur : ⏱ Départ du dossier, Marquer vu / non vu, Choix aléatoire, Sous-titres, Fit/Fill, Vitesse de lecture, Exporter les segments (s'il y en a), Renommer, Tags, Déplacer, Supprimer, Fermer le lecteur, Paramètres et Aide manette. C'est le seul chemin manette vers **⏱ Départ du dossier**, qui n'a pas de bouton dédié.
 
 ### Marquer vu / non vu sans ouvrir le fichier
 
-Depuis la liste, **X** ou l'entrée du menu bascule l'état d'un média sans le lire. C'est utile pour un film vu ailleurs, ou pour remettre à zéro une série qu'on veut reprendre.
+Depuis la liste, **L1 + X** (profil Standard) ou l'entrée du menu bascule l'état d'un média sans le lire. C'est utile pour un film vu ailleurs, ou pour remettre à zéro une série qu'on veut reprendre.
 
 Marquer **non vu** remet aussi la position de lecture à zéro — un fichier affiché comme non vu ne doit pas reprendre au milieu. Et rouvrir un fichier marqué vu pour le regarder le refait passer « en cours » : c'est la lecture réelle qui a le dernier mot.
 

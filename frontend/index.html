@@ -2096,6 +2096,7 @@
       <button class="sort-btn" id="sort-watched-btn" onclick="setSortBy('watched')" title="Vu récemment (date du dernier visionnage, dossiers inclus)">Vu</button>
       <button class="sort-btn" id="sort-dir-btn" onclick="toggleSortDir()" title="Inverser l'ordre">&#x2193;</button>
       <div id="refresh-indicator" title="Mise à jour en cours…"></div>
+      <button class="sort-btn" id="random-btn" onclick="playRandomVideo()" title="Choix aléatoire : une vidéo de la liste, plutôt parmi celles vues il y a longtemps" aria-label="Choix aléatoire">&#x1F3B2;</button>
       <button class="sort-btn" onclick="openMkdirModal()" title="Nouveau dossier" style="margin-left:0.4rem">&#x2795;</button>
       <button class="sort-btn" onclick="refreshCurrentFolder()" title="Rafraîchir la liste" id="refresh-btn">&#x21BB;</button>
       <input id="search-input" type="search" placeholder="🔍 Rechercher…" oninput="onSearchInput(this.value)" autocomplete="off">
@@ -5742,6 +5743,69 @@ function openMedia(idx) {
   if (mt === 'pdf') { openPdf(idx); return; }
 }
 
+// ── Random pick (FEAT-RANDOM, BL-156) ─────────────────────────────────────────
+// When each video was last played from this page, path -> epoch seconds. The list
+// only learns `last_watched` when the folder is fetched again, so without this a
+// video just played would still count as old. Kept apart from the entries on
+// purpose: writing it there would re-sort the "Vu" list under the pad cursor
+// during playback.
+const _playedHere = new Map();
+
+function _entryLastSeen(entry) {
+  const here = _playedHere.get(entry.path);
+  if (here) return here;
+  // Marking a video unwatched stamps the row with today's date: a video with no
+  // progress left counts as never seen, whatever that date says.
+  if (!entry.progress?.position && !entry.progress?.percent) return 0;
+  return entry.last_watched || 0;
+}
+
+// Draw one video, the least recently seen ones first in line. The videos are
+// ranked from the oldest viewing to the latest (never seen = oldest, ties in
+// random order) and weigh the cube of their distance to the end of that ranking:
+// whatever the size of the list, its older half comes out about 94 % of the time
+// and its most recent quarter less than 1 %. By rank and not by age, so that one
+// very old viewing cannot crush all the others.
+function pickLeastRecent(videos, lastSeen, rnd = Math.random) {
+  const ranked = videos
+    .map(v => ({ v, seen: lastSeen(v), tie: rnd() }))
+    .sort((a, b) => a.seen - b.seen || a.tie - b.tie);
+  const weights = ranked.map((_, i) => (ranked.length - i) ** 3);
+  let left = rnd() * weights.reduce((sum, w) => sum + w, 0);
+  for (let i = 0; i < ranked.length; i++) {
+    left -= weights[i];
+    if (left < 0) return ranked[i].v;
+  }
+  return ranked[0]?.v ?? null;
+}
+
+// What the draw covers: the videos on screen, so the tag filter and the search
+// apply, and sub-folders are left out. Never the one already open.
+function _randomPool() {
+  if (showingHomeScreen) return [];
+  return _gpRenderedList.filter(e => e.is_video && e.path !== currentFile?.path);
+}
+
+function playRandomVideo() {
+  const entry = pickLeastRecent(_randomPool(), _entryLastSeen);
+  if (!entry) {
+    showToast(currentFile ? 'Aucune autre vidéo dans la liste' : 'Aucune vidéo dans la liste');
+    return;
+  }
+  const idx = entries.indexOf(entry);
+  // Counted as seen as soon as it is drawn: one skipped at once must not come back.
+  _playedHere.set(entry.path, Date.now() / 1000);
+  _gpCursorToPath(entry.path);
+  if (currentFile) {
+    // Already watching here: stay in this player, as previous/next do.
+    saveProgress(undefined, undefined, undefined, true);  // before the src goes
+    playVideo(idx);
+  } else {
+    openMedia(idx);  // the same way as A, headset handoff included
+  }
+  showToast(`🎲 ${displayName(entry)}`);
+}
+
 // ── Headset player handoff (FEAT-FPX-HANDOFF, BL-144) ─────────────────────────
 // On the Steam Frame, playback goes to a native player, FramePlayerX (FPX) or
 // VideoFrameVR (`cfg.remote_player`): the page brings it to the front through
@@ -6705,6 +6769,7 @@ async function saveProgress(pathOverride, posOverride, durOverride, final = fals
   }
   // Snapshot locals before any await — currentFile may be nulled by navigate() while we await
   const filePath = file.path;
+  _playedHere.set(filePath, Date.now() / 1000);
   await apiFetch(`${API}/api/progress?path=${encodeURIComponent(filePath)}`, {
     method: 'POST',
     headers: {'Content-Type': 'application/json'},
@@ -9559,6 +9624,7 @@ function _gpMenuBuildPlayer() {
     label: seen ? '🎬 Marquer non vu' : '✅ Marquer vu',
     run: () => _gpToggleWatched(),
   });
+  if (_randomPool().length) items.push({ label: '🎲 Choix aléatoire', run: () => playRandomVideo() });
   items.push({ label: '💬 Sous-titres', run: () => cycleSubtitles() });
   items.push({ label: '◪ Fit / Fill', run: () => toggleVideoFit() });
   items.push({
@@ -9713,7 +9779,9 @@ function _gpMenuBuild() {
     }
   }
 
-  items.push({ section: 'Dossier', label: '➕ Nouveau dossier', run: () => openMkdirModal() });
+  const canDraw = _randomPool().length > 0;
+  if (canDraw) items.push({ section: 'Dossier', label: '🎲 Choix aléatoire', run: () => playRandomVideo() });
+  items.push({ section: canDraw ? undefined : 'Dossier', label: '➕ Nouveau dossier', run: () => openMkdirModal() });
   items.push({ label: '↻ Rafraîchir', run: () => refreshCurrentFolder() });
   items.push({ label: '🔍 Rechercher', run: () => document.getElementById('search-input').focus() });
   items.push({ label: '⌂ Écran d\'accueil', run: () => navigateHome() });
@@ -9868,13 +9936,18 @@ const GP_DEFAULT_MAPPING = {
 const GP_BROWSER_MAPPING = {
   0: 'nav_enter',      // A
   1: 'nav_back',       // B
-  2: 'toggle_watched', // X — acts on the cursor entry (BL-003)
+  2: 'random_video',   // X — "Random" in PadView too (BL-156)
   8: 'open_menu',      // Select
   9: 'open_overlay',   // Start
   12: 'nav_up',
   13: 'nav_down',
   14: 'nav_up',
   15: 'nav_down',
+};
+
+// L1 in the browser: X moved here when the random pick took its place (BL-156).
+const GP_BROWSER_L1 = {
+  2: 'toggle_watched', // L1+X — acts on the cursor entry (BL-003)
 };
 
 // BL-128: the VR layer's buttons. Its continuous half — zoom on the left stick,
@@ -9938,7 +10011,7 @@ function cycleGpProfile() {
 // trigger) here and the view layer R1 — the reverse of the standard profile,
 // because one-handed the trigger is the easier one to hold (David, 2026-12-02).
 const GP_RIGHT_MAPPING = {
-  browser: { 0: 'nav_enter', 1: 'nav_back', 3: 'open_menu', 12: 'nav_up', 13: 'nav_down' },
+  browser: { 0: 'nav_enter', 1: 'nav_back', 2: 'random_video', 3: 'open_menu', 12: 'nav_up', 13: 'nav_down' },
   player: { 0: 'play_pause', 1: 'close_player', 3: 'fullscreen', 11: 'aspect_ratio' },
   // Under the shift (R2), both contexts: delete and move act on the open file or
   // on the list cursor.
@@ -10049,7 +10122,12 @@ function _gpAction(action, gamepad) {
       else privacyClose();
       break;
     case 'toggle_watched':
-      if (hasVideo) { _gpToggleWatched(); _gpVibrate(gamepad, 60); }
+      // No file open: _gpToggleWatched() acts on the list cursor.
+      if (hasVideo || _gpCursorIdx >= 0) { _gpToggleWatched(); _gpVibrate(gamepad, 60); }
+      break;
+    case 'random_video':
+      playRandomVideo();
+      _gpVibrate(gamepad, 60);
       break;
     case 'mute':
       if (hasVideo) { toggleMute(); _gpVibrate(gamepad, 40); }
@@ -10215,6 +10293,7 @@ async function markWatched(entry, watched) {
     body: JSON.stringify({ watched }),
   });
   if (!resp.ok) { showToast('❌ Erreur lors de la mise à jour'); return; }
+  _playedHere.delete(entry.path);  // the refreshed list knows better from here on
   showToast(watched ? '✅ Marqué vu' : '🎬 Marqué non vu');
   await refreshCurrentFolder();
 }
@@ -10986,6 +11065,9 @@ function _gpDispatch(btnIdx, l1, shift, gp, view = false) {
     if (hasVideo) {
       const act = GP_DEFAULT_MAPPING.l1[btnIdx];
       if (act) { _gpAction(act, gp); return; }
+    } else if (!shift) {
+      const act = GP_BROWSER_L1[btnIdx];
+      if (act) { _gpAction(act, gp); return; }
     }
   }
   if (shift) {
@@ -11195,6 +11277,7 @@ function openGpOverlay() {
     play_pause: 'Lecture / Pause',
     close_player: 'Fermer le lecteur',
     toggle_watched: 'Marquer vu / non vu',
+    random_video: 'Choix aléatoire',
     open_menu: 'Menu contextuel',
     fullscreen: 'Plein écran',
     open_settings: 'Paramètres',
@@ -11318,6 +11401,7 @@ function openGpOverlay() {
     layer('Lecteur + R1', GP_DEFAULT_MAPPING.r1) +
     layer('Lecteur + L1 + R1', GP_DEFAULT_MAPPING.lr) +
     layer('Browser', GP_BROWSER_MAPPING) +
+    layer('Browser + L1', GP_BROWSER_L1) +
     // BL-128: the VR layer, listed whole — its continuous half lives in _gpPoll
     // and has no entry in GP_VR_MAPPING, so it is spelled out here. An action the
     // map does not show is an action nobody finds.

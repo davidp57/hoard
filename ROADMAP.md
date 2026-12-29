@@ -143,6 +143,10 @@ shader the flat modes already have.
 - [ ] **VideoFrameVR as the headset player, DeoVR heartbeat** (BL-155, 2.9.12) — a `remote_player` setting picks FramePlayerX or VideoFrameVR, whose DeoVR remote says "nothing open" with an empty frame instead of `{}`; Hoard sends a zero-length frame every second, which DeoVR requires. Awaiting a trial on the Frame.
 - [ ] **Headset helper to come back to Hoard** (BL-145) — only if the trial shows the Frame does not return to the browser by itself.
 
+## Random pick in the list *(built)*
+
+- [x] **Random pick** (BL-156): 🎲 in the sort bar, X on the pad; the videos seen the longest ago come out far more often. See lot [FEAT-RANDOM](.backlog/FEAT-RANDOM/PRD.md).
+
 ## Hoard sorts and plays, Stash keeps and describes *(built, awaiting David's setup and trial)*
 
 - [x] **Connection** (BL-147, lot [FEAT-STASH](.backlog/FEAT-STASH/PRD.md)) — Stash settings with a write-only key, connection test, server-side GraphQL client, media proxy.

@@ -6,6 +6,14 @@ Journal des changements visibles par l'utilisateur, sans jargon technique.
 
 ## [Non publié]
 
+### Ajouté
+
+- **Choix aléatoire.** Le bouton 🎲 de la barre de tri lance une vidéo au hasard parmi celles affichées, plutôt une que tu n'as pas vue depuis longtemps. Celles vues récemment sortent très rarement. À la manette, c'est **X** dans la liste, ou la ligne « 🎲 Choix aléatoire » du menu, aussi pendant la lecture. Le filtre par tag et la recherche sont respectés.
+
+### Modifié
+
+- **Manette : marquer vu / non vu depuis la liste passe sur L1 + X** (profil Standard). X seul, qui ne répondait pas dans la liste, lance maintenant le choix aléatoire. Le menu propose toujours « Marquer vu ».
+
 ### Modifié
 
 - **Manette : changer de profil d'une seule main.** Ouvre la carte des boutons (Start, ou « 🎮 Aide manette » dans le menu en profil main droite) et appuie sur **A** : Hoard passe à l'autre profil et la carte se met à jour. B la ferme. Avant, la manette droite seule ne pouvait pas quitter le profil Standard.
